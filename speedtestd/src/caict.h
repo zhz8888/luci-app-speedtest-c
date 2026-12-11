@@ -40,16 +40,16 @@ void caict_compute_token(const char *model, const char *device_id,
 /* Builds http://host:port (brackets IPv6 literals). */
 void caict_node_base(const node_t *node, char *out, size_t outlen);
 /*
- * GET /speed/dovalid with an empty key. On success fills session->key/ts.
- * A `2` response is returned as CAICT_ERR_RETRY; main retries once.
+ * GET /speed/dovalid with an empty key. On success fills out->key/out->ts.
+ * A `2` response is returned as CAICT_ERR_RETRY; session_issue() retries once.
  */
 int caict_issue_session(const node_t *node, const char *device_id, int bandwidth,
                         const char *ca_file, session_t *out,
                         const _Atomic bool *stop, char *err, size_t errlen);
 /*
- * Best-effort POST /speed/dovalid?key=...; failures are only logged. The
- * release uses its own short timeout and ignores the stop flag so a cancelled
- * run still frees the node session.
+ * Best-effort POST /speed/dovalid?key=...; transport/HTTP failures are logged,
+ * while cancellation returns silently. timeout_ms <= 0 selects a 3 s timeout.
+ * Pass stop == NULL to allow release after cancellation.
  */
 void caict_release_session(const node_t *node, const char *uuid,
                            const char *ca_file, const _Atomic bool *stop,

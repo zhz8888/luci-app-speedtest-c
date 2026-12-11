@@ -11,7 +11,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* Safety cap for a single mobilematch response. */
+/* Maximum number of validated nodes retained from a mobilematch response. */
 #define MAX_NODES 1024
 
 typedef struct {

@@ -25,7 +25,8 @@
 
 /*
  * Measurement pacing and candidate limits. Ten probes at 200 ms mirror the
- * app; the first three reachable candidates are tried by latency.
+ * app. Probe up to 20 ranked candidates, then try up to --fallback (default 3)
+ * fastest reachable candidates until one delivers data.
  */
 #define VERSION "0.1.0"
 #define PING_COUNT 10

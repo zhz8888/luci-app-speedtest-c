@@ -310,7 +310,8 @@ function pollNow() {
 	});
 }
 
-/* Runs an RPC action, reports errors and refreshes status. */
+/* Serializes RPC actions, reports errors, and clears pending/repaints.
+ * A successful RPC also refreshes status. */
 function act(fn, args) {
 	if (pending)
 		return Promise.resolve();
@@ -401,7 +402,8 @@ function onKey(ev) {
 	}
 }
 
-/* Stops polling when the page is hidden. */
+/* Marks the view destroyed on pagehide; cancels polling and removes the
+ * keyboard listener. */
 function cleanup() {
 	destroyed = true;
 	clearTimeout(pollTimer);

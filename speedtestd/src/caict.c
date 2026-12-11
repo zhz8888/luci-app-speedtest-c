@@ -1,4 +1,4 @@
-/* CAICT node protocol: token, dovald session and release. */
+/* CAICT node protocol: token, dovalid session and release. */
 #include "caict.h"
 
 #include <ctype.h>

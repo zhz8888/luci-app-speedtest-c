@@ -3,8 +3,9 @@
 
 /*
  * Minimal URL handling for the HTTP client and the control-plane base URL.
- * Only http and https are accepted; userinfo, fragments and invalid ports are
- * rejected so a node or config value cannot smuggle a different authority.
+ * Only http and https are accepted; userinfo and invalid hosts/ports are
+ * rejected. Fragments are accepted, stripped, and excluded from the stored
+ * path/query.
  */
 
 #include <stdbool.h>

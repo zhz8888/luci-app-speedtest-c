@@ -14,7 +14,7 @@ typedef struct {
     int n;                    /* samples seen, capped at cap */
     int erase;                /* next ring slot to replace */
     double *vector;           /* ring of global-average samples */
-    double *moving;           /* ring of instantaneous samples */
+    double *moving;           /* ring of rate samples (instant or global) */
     double mean;              /* Welford mean of vector */
     double sum;               /* Welford sum of squared deviations */
     double moving_avg;        /* sum of the current moving window */
@@ -22,10 +22,11 @@ typedef struct {
     double stddev;            /* sqrt(variance), cached after each update */
     double cv;                /* coefficient of variation (stddev / mean) */
     double beta;              /* EWMA smoothing factor, 2 / (cap + 1) */
-    int stable;               /* consecutive stable samples (can go negative) */
+    int stable;               /* stability credit; increments on stable samples,
+                                 otherwise decrements toward zero */
     int steps;                /* total updates */
-    int stable_threshold;     /* cap / 3, required consecutive stable samples */
-    int min_steps;            /* 2 * cap, minimum updates before stability */
+    int stable_threshold;     /* cap / 3, required stability credit */
+    int min_steps;            /* stability requires steps > 2 * cap */
 } welford_t;
 
 /* cycle_seconds / frequency_seconds determines the ring size (5 s / 50 ms = 100). */

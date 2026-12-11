@@ -45,7 +45,8 @@ void http_conn_close(http_conn_t *c)
     c->prebuf_len = 0;
 }
 
-/* Returns 1 ready, 0 slice elapsed, -2 timeout, -3 canceled, -1 error. */
+/* Returns 1 when ready, -2 on deadline, -3 when canceled, or -1 on error.
+ * Polls in slices until one of those outcomes occurs. */
 static int wait_fd(int fd, short events, int slice_ms, const _Atomic bool *stop,
                    uint64_t deadline)
 {
@@ -88,6 +89,11 @@ typedef struct {
     bool abandoned;
 } dns_request_t;
 
+/*
+ * Runs getaddrinfo() on a helper thread and publishes res/gai under lock.
+ * If abandoned, frees the result, host/port strings, and request here;
+ * otherwise the joining caller owns the request and result.
+ */
 static void *dns_worker(void *arg)
 {
     dns_request_t *req = arg;
@@ -115,6 +121,12 @@ static void *dns_worker(void *arg)
     return NULL;
 }
 
+/*
+ * Handles an unfinished DNS request after cancellation or timeout.
+ * If already done, joins the worker and frees its request/result here;
+ * otherwise marks it abandoned, detaches the worker, and transfers cleanup
+ * ownership to that worker. Returns the supplied error code.
+ */
 static int abandon_dns(dns_request_t *req, pthread_t thread, int error)
 {
     pthread_mutex_lock(&req->lock);
@@ -132,6 +144,11 @@ static int abandon_dns(dns_request_t *req, pthread_t thread, int error)
     return error;
 }
 
+/*
+ * Runs getaddrinfo() on a helper thread so cancellation and the shared
+ * deadline can be polled. Joins and returns the result on success; on
+ * cancellation/timeout, abandons the worker and returns HTTP_ERR_*.
+ */
 static int resolve_addresses(const char *host, const char *port, uint64_t deadline,
                              const _Atomic bool *stop, struct addrinfo **res,
                              int *gai_out)

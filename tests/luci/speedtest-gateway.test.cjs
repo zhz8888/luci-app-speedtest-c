@@ -8,6 +8,8 @@ const test = require('node:test');
 const SOURCE = fs.readFileSync(path.join(__dirname, '../../luci/root/usr/share/rpcd/ucode/speedtest.uc'), 'utf8').replace(/^#!.*\n/, '');
 const STATE_PATH = '/tmp/speedtest/state.json';
 
+/* Loads speedtest.uc with mocked fs/uci and captures state writes, unlinks,
+ * and init-process exit status. */
 function loadPlugin(options = {}) {
 	let state = options.state || null;
 	const files = new Map();
@@ -77,10 +79,12 @@ function loadPlugin(options = {}) {
 	return { plugin, writes, unlinks, getState: () => state, setState: value => { state = value; }, getCloseCalls: () => closeCalls };
 }
 
+/* Returns a stale running-state snapshot for liveness-repair tests. */
 function busyState() {
 	return JSON.stringify({ schema: 1, pid: 123, phase: 'DOWNLOAD', backend: 'global', started_at: 1, updated_at: 1 });
 }
 
+/* Returns a completed-state snapshot for race-condition tests. */
 function doneState() {
 	return JSON.stringify({ schema: 1, pid: 123, phase: 'DONE', backend: 'global', started_at: 1, updated_at: 2, upload_mbps: 42 });
 }

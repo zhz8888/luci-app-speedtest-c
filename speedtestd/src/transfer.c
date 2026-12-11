@@ -39,10 +39,10 @@
  * while a phase is running.
  */
 typedef struct {
-    _Atomic uint64_t total;        /* bytes counted for the rate */
+    _Atomic uint64_t total;        /* downloaded bytes or upload payload sent */
     _Atomic uint64_t confirmed;    /* upload payload acknowledged with 2xx */
     _Atomic uint64_t payload_sent; /* upload payload handed to send() */
-    _Atomic uint64_t sample;       /* bytes since the last 1 s tick */
+    _Atomic uint64_t sample;       /* cumulative counted bytes; currently unused */
     _Atomic int status;            /* last HTTP status observed */
     _Atomic int active_workers;    /* upload workers currently enabled */
     _Atomic int max_workers;       /* configured upload worker cap */
@@ -50,7 +50,7 @@ typedef struct {
     _Atomic bool stop;             /* phase shutdown */
     _Atomic bool fatal;            /* 403: stop early and report rejection */
     _Atomic bool stable;           /* sampler saw a stable window */
-    uint64_t max_bps;              /* largest 1 s window, bytes/sec */
+    uint64_t max_bps;              /* peak non-overlapping byte-delta rate (>=1 s) */
     double ewma_bps;               /* final EWMA, bytes/sec */
     uint64_t started_ms;           /* monotonic phase start */
     int duration_ms;               /* configured window */
@@ -244,7 +244,7 @@ static void *sampler_worker(void *arg)
             if (!state_write(t->state_path, t->state, err, sizeof(err)))
                 log_debug("state write failed: %s", err);
         }
-        /* Track the largest 1 s byte delta for the result. */
+        /* Track the largest non-overlapping byte-delta rate for the result. */
         if (now - peak_ms >= PEAK_INTERVAL_MS) {
             double pdt = (double)(now - peak_ms) / 1000.0;
             double bps = (double)(total - peak_total) / pdt;

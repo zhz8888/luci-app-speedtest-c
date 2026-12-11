@@ -4,8 +4,8 @@
 /*
  * Download/upload measurement windows. Each direction starts a sampler plus N
  * workers, counts bytes with C11 atomics, and writes live progress into the
- * shared state file. Upload additionally adapts request size and worker count
- * to the confirmed throughput.
+ * shared state file. Upload additionally adapts request size using request
+ * latency and worker count using confirmed throughput and transport backlog.
  */
 
 #include <stdatomic.h>
@@ -28,21 +28,23 @@ typedef struct {
 } transfer_cfg_t;
 
 typedef struct {
-    uint64_t bytes;     /* counted payload bytes */
+    uint64_t bytes;     /* downloaded bytes or upload payload sent */
     uint64_t confirmed; /* upload payload acknowledged with a 2xx response */
     double bps;         /* final EWMA, bytes per second */
-    double max_bps;     /* largest 1-second window, bytes per second */
+    double max_bps;     /* peak non-overlapping byte-delta rate (>=1 s) */
     int status_code;    /* last HTTP status observed, 0 if none */
     int error_kind;     /* TRANSFER_* */
     char error[192];    /* human-readable failure, safe to log */
 } transfer_result_t;
 
-/* Result categories; main maps them to the final state phase/error. */
+/* Result categories assigned by run_transfer(). measure_candidate() uses
+ * cancellation/no-data categories for fallback decisions; main derives the
+ * final DONE/FAILED/IDLE state from the return code and stop flag. */
 enum {
     TRANSFER_OK = 0,
     TRANSFER_REJECTED, /* HTTP 403 */
     TRANSFER_NO_DATA,  /* window ended with zero counted/confirmed bytes */
-    TRANSFER_NETWORK,  /* threads could not start or transport failed */
+    TRANSFER_NETWORK,  /* local setup failure: threads or sampler allocation */
     TRANSFER_CANCELED, /* external stop flag */
     TRANSFER_PROTOCOL, /* unexpected HTTP status with no data */
 };
@@ -50,7 +52,8 @@ enum {
 int transfer_download(const transfer_cfg_t *cfg, transfer_result_t *res);
 int transfer_upload(const transfer_cfg_t *cfg, transfer_result_t *res);
 
-/* Auto worker count: CPU cores capped at 8 for download, 16 for upload. */
+/* Returns a positive configured count, otherwise online CPUs clamped to 1..8.
+ * Callers apply direction-specific caps; upload additionally caps at 16. */
 int transfer_worker_limit(int configured);
 
 #endif

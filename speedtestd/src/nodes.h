@@ -19,7 +19,8 @@ typedef struct {
     size_t count;
 } node_rank_t;
 
-/* Called after every latency attempt; ms is -1 on failure. */
+/* Called after completed latency attempts; ms is -1 on failure.
+ * Cancellation may end the loop without a final callback. */
 typedef void (*ping_cb_t)(void *ctx, int done, int total, double ms);
 
 void nodes_rank_free(node_rank_t *r);

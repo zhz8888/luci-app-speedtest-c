@@ -67,6 +67,7 @@ class Element {
 	}
 }
 
+/* Builds a minimal DOM element with LuCI-style attributes and children. */
 function E(tag, attrs, children) {
 	const el = new Element(tag);
 	for (const [key, value] of Object.entries(attrs || {})) {
@@ -86,6 +87,8 @@ function E(tag, attrs, children) {
 	return el;
 }
 
+/* Loads overview.js in a VM with minimal LuCI/DOM/RPC mocks and renders
+ * the requested phase. */
 function loadView(phase) {
 	const document = {
 		createElement: tag => new Element(tag),

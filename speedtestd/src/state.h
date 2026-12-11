@@ -2,8 +2,9 @@
 #define SPEEDTEST_STATE_H
 
 /*
- * In-memory view of /tmp/speedtest/state.json. The C process writes it
- * atomically every 250 ms; the rpcd ucode plugin and LuCI only read it.
+ * In-memory view of /tmp/speedtest/state.json. The C daemon writes on phase
+ * transitions, and the transfer sampler publishes progress about every 250 ms.
+ * rpcd may atomically rewrite a stale busy state to FAILED; LuCI reads it.
  */
 
 #include <stdbool.h>

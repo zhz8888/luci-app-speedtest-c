@@ -107,7 +107,7 @@ function set_backend(id) {
 	}
 }
 
-/* Runs an init command and drains its output. */
+/* Runs an init command, drains its output, and returns its exit status. */
 function run(command) {
 	let handle = fs.popen(command + ' 2>&1', 'r');
 	if (!handle)
@@ -116,7 +116,7 @@ function run(command) {
 	return handle.close();
 }
 
-/* Returns req.args for both rpcd call shapes. */
+/* Returns req.args when present, otherwise an empty object. */
 function method_args(req) {
 	if (type(req) == 'object' && type(req.args) == 'object')
 		return req.args;

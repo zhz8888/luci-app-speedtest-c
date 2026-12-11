@@ -24,8 +24,9 @@
 
 /*
  * Growable byte buffer. `data` is always NUL terminated when non-NULL, so it
- * can be handed to string APIs; `len` excludes the terminator. Appends return
- * false only on allocation failure and leave the buffer usable.
+ * can be handed to string APIs; `len` excludes the terminator. Append failures
+ * leave the buffer usable. Raw appends fail on growth/allocation failure;
+ * sbuf_appendf() can also fail on formatting or size overflow.
  */
 typedef struct {
     char *data;   /* heap buffer, NULL until the first append */
