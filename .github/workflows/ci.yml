@@ -163,10 +163,19 @@ jobs:
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/$SDK_FILE"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 \
-            "$SDK_URL" -o "$archive"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 \
-            "${SDK_URL%/*}/sha256sums" -o "$RUNNER_TEMP/sha256sums"
+          base="${SDK_URL%/*}"
+          mirror_base="${base/downloads.openwrt.org/mirrors.tuna.tsinghua.edu.cn/openwrt}"
+          fetch_sdk() {
+            rm -f "$archive" "$RUNNER_TEMP/sha256sums"
+            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 \
+              "$1/$SDK_FILE" -o "$archive" || return 1
+            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 \
+              "$1/sha256sums" -o "$RUNNER_TEMP/sha256sums" || return 1
+          }
+          if ! fetch_sdk "$base"; then
+            echo "Official SDK download failed; retrying Tsinghua mirror"
+            fetch_sdk "$mirror_base"
+          fi
           expected="$(awk -v f="$SDK_FILE" \
             '$2 == f || $2 == "*" f {print $1}' "$RUNNER_TEMP/sha256sums")"
           [[ "$expected" =~ ^[0-9a-fA-F]{64}$ ]]
