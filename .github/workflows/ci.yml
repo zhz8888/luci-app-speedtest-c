@@ -280,11 +280,13 @@ jobs:
           make -j"$(nproc)" package/system/ca-certificates/compile V=s
           make -j"$(nproc)" package/speedtestd/compile V=s
           make -j"$(nproc)" package/luci/compile V=s
-          find bin/packages -type f \
-            \( -name 'speedtestd_*.ipk' -o -name 'luci-app-speedtest_*.ipk' \
-               -o -name 'luci-i18n-speedtest-*.ipk' \
-               -o -name 'speedtestd_*.apk' -o -name 'luci-app-speedtest_*.apk' \
-               -o -name 'luci-i18n-speedtest-*.apk' \) -print
+          for pkg in speedtestd luci-app-speedtest luci-i18n-speedtest; do
+            count="$(find bin/packages -type f \
+              \( -name "${pkg}_*.ipk" -o -name "${pkg}_*.apk" -o -name "${pkg}-*.apk" \) | wc -l)"
+            test "$count" -ge 1
+            find bin/packages -type f \
+              \( -name "${pkg}_*.ipk" -o -name "${pkg}_*.apk" -o -name "${pkg}-*.apk" \) -print
+          done
 
       - name: Upload packages
         uses: actions/upload-artifact@v7
@@ -293,8 +295,10 @@ jobs:
           path: |
             sdk/bin/packages/**/speedtestd_*.ipk
             sdk/bin/packages/**/speedtestd_*.apk
+            sdk/bin/packages/**/speedtestd-*.apk
             sdk/bin/packages/**/luci-app-speedtest_*.ipk
             sdk/bin/packages/**/luci-app-speedtest_*.apk
+            sdk/bin/packages/**/luci-app-speedtest-*.apk
             sdk/bin/packages/**/luci-i18n-speedtest-*.ipk
             sdk/bin/packages/**/luci-i18n-speedtest-*.apk
           if-no-files-found: error
