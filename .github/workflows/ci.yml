@@ -210,28 +210,10 @@ jobs:
           test -f sdk/package/libs/mbedtls/Makefile
           test -f sdk/package/system/ca-certificates/Makefile
 
-      - name: Add packages and pin the LuCI feed
-        working-directory: sdk
-        env:
-          SERIES: ${{ matrix.series }}
-        run: |
-          set -euo pipefail
-          cp -r ../speedtestd package/
-          cp -r ../luci package/
-          [ -f feeds.conf ] || cp feeds.conf.default feeds.conf
-          feed_line="src-git luci https://github.com/openwrt/luci.git;openwrt-${SERIES}"
-          if grep -q '^src-git luci ' feeds.conf; then
-            sed -i -E "s#^src-git luci .*#${feed_line}#" feeds.conf
-          else
-            printf '%s\n' "$feed_line" >> feeds.conf
-          fi
-          grep -Fqx "$feed_line" feeds.conf
-          ./scripts/feeds update luci
-          ./scripts/feeds install -a -p luci
-
       - name: Patch SDK install prerequisite
         # Ubuntu 26.04's uutils install output is not recognized by the SDK.
         # Keep the real install binary, but replace only the strict version probe.
+        # This must run before feeds install: the feed metadata scan invokes it.
         working-directory: sdk
         run: |
           set -euo pipefail
@@ -255,6 +237,27 @@ jobs:
           PY
           grep -q "install --help >/dev/null" include/prereq-build.mk
 
+      - name: Add packages and pin the LuCI feed
+        # Stage the app as package/luci-app-speedtest: a directory named luci is
+        # filtered out as an override of the feed's luci meta package.
+        working-directory: sdk
+        env:
+          SERIES: ${{ matrix.series }}
+        run: |
+          set -euo pipefail
+          cp -r ../speedtestd package/
+          cp -r ../luci package/luci-app-speedtest
+          [ -f feeds.conf ] || cp feeds.conf.default feeds.conf
+          feed_line="src-git luci https://github.com/openwrt/luci.git;openwrt-${SERIES}"
+          if grep -q '^src-git luci ' feeds.conf; then
+            sed -i -E "s#^src-git luci .*#${feed_line}#" feeds.conf
+          else
+            printf '%s\n' "$feed_line" >> feeds.conf
+          fi
+          grep -Fqx "$feed_line" feeds.conf
+          ./scripts/feeds update luci
+          ./scripts/feeds install -a -p luci
+
       - name: Configure
         # Select the backend, UI, and Simplified Chinese translation packages.
         working-directory: sdk
@@ -269,7 +272,11 @@ jobs:
           CONFIG_PACKAGE_luci-i18n-speedtest-zh-cn=m
           EOF
           make defconfig
-          grep -E '^CONFIG_PACKAGE_(libmbedtls|ca-bundle|speedtestd|luci-app-speedtest|luci-i18n-speedtest-zh-cn)=' .config || true
+          grep -q '^CONFIG_PACKAGE_libmbedtls=y$' .config
+          grep -q '^CONFIG_PACKAGE_ca-bundle=y$' .config
+          grep -q '^CONFIG_PACKAGE_speedtestd=m$' .config
+          grep -q '^CONFIG_PACKAGE_luci-app-speedtest=m$' .config
+          grep -qE '^CONFIG_PACKAGE_luci-i18n-speedtest[^=]*=m$' .config
 
       - name: Build packages
         # Build the backend, LuCI app, and translation package; V=s keeps failure context.
@@ -279,13 +286,12 @@ jobs:
           make -j"$(nproc)" package/libs/mbedtls/compile V=s
           make -j"$(nproc)" package/system/ca-certificates/compile V=s
           make -j"$(nproc)" package/speedtestd/compile V=s
-          make -j"$(nproc)" package/luci/compile V=s
+          make -j"$(nproc)" package/luci-app-speedtest/compile V=s
           for pkg in speedtestd luci-app-speedtest luci-i18n-speedtest; do
-            count="$(find bin/packages -type f \
-              \( -name "${pkg}_*.ipk" -o -name "${pkg}_*.apk" -o -name "${pkg}-*.apk" \) | wc -l)"
-            test "$count" -ge 1
-            find bin/packages -type f \
-              \( -name "${pkg}_*.ipk" -o -name "${pkg}_*.apk" -o -name "${pkg}-*.apk" \) -print
+            files="$(find bin/packages -type f \
+              \( -name "${pkg}*.ipk" -o -name "${pkg}*.apk" \))"
+            test -n "$files"
+            printf '%s\n' "$files"
           done
 
       - name: Upload packages
@@ -293,14 +299,9 @@ jobs:
         with:
           name: openwrt-${{ matrix.series }}-${{ steps.sdk.outputs.version }}-packages
           path: |
-            sdk/bin/packages/**/speedtestd_*.ipk
-            sdk/bin/packages/**/speedtestd_*.apk
-            sdk/bin/packages/**/speedtestd-*.apk
-            sdk/bin/packages/**/luci-app-speedtest_*.ipk
-            sdk/bin/packages/**/luci-app-speedtest_*.apk
-            sdk/bin/packages/**/luci-app-speedtest-*.apk
-            sdk/bin/packages/**/luci-i18n-speedtest-*.ipk
-            sdk/bin/packages/**/luci-i18n-speedtest-*.apk
+            sdk/bin/packages/**/speedtestd*
+            sdk/bin/packages/**/luci-app-speedtest*
+            sdk/bin/packages/**/luci-i18n-speedtest*
           if-no-files-found: error
           retention-days: 14
 

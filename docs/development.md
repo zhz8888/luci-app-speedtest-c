@@ -61,7 +61,7 @@ git -C "$core" sparse-checkout set package
 cp -r "$core/package/." package/
 
 cp -r /path/to/luci-app-speedtest-c/speedtestd package/
-cp -r /path/to/luci-app-speedtest-c/luci package/
+cp -r /path/to/luci-app-speedtest-c/luci package/luci-app-speedtest
 ./scripts/feeds update luci
 ./scripts/feeds install -a -p luci
 
@@ -72,7 +72,7 @@ make menuconfig
 make package/libs/mbedtls/compile V=s
 make package/system/ca-certificates/compile V=s
 make package/speedtestd/compile V=s
-make package/luci/compile V=s
+make package/luci-app-speedtest/compile V=s
 ```
 
 `libmbedtls` 与 `ca-bundle` 会被 `speedtestd` 的依赖自动选中。`.github/workflows/ci.yml` 的 `openwrt` job 还演示了如何按系列固定 LuCI feed 分支并上传 ipk/apk 产物。
@@ -189,7 +189,7 @@ git -C "$core" sparse-checkout set package
 cp -r "$core/package/." package/
 
 cp -r /path/to/luci-app-speedtest-c/speedtestd package/
-cp -r /path/to/luci-app-speedtest-c/luci package/
+cp -r /path/to/luci-app-speedtest-c/luci package/luci-app-speedtest
 ./scripts/feeds update luci
 ./scripts/feeds install -a -p luci
 
@@ -200,7 +200,7 @@ make menuconfig
 make package/libs/mbedtls/compile V=s
 make package/system/ca-certificates/compile V=s
 make package/speedtestd/compile V=s
-make package/luci/compile V=s
+make package/luci-app-speedtest/compile V=s
 ```
 
 `speedtestd` dependencies select `libmbedtls` and `ca-bundle` automatically. The `openwrt` job in `.github/workflows/ci.yml` also demonstrates how to pin the LuCI feed branch per series and upload ipk/apk artifacts.
