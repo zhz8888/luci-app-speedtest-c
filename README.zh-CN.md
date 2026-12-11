@@ -123,6 +123,8 @@ make package/feeds/speedtest-c/luci/compile V=s
 
 `luci-app-speedtest` 使用 `luci.mk`，需要先更新并安装 LuCI feed。
 
+从 `v*.*.*` tag 发布 Release 时，会附带 OpenWrt 23.05.5 与 24.10.0 的 x86_64 预编译包，每个 zip 内含 `SHA256SUMS`。
+
 ## 本机构建与测试
 
 本机构建不依赖 OpenWrt：
@@ -282,7 +284,7 @@ luci/                  LuCI 视图、CSS、菜单、ACL、rpcd ucode 插件、�
 tests/                 单元测试、mock 节点、端到端测试、LuCI 渲染 harness
 docs/                  协议、架构与测试文档
 Makefile.dev           本机构建与测试入口
-.github/workflows/     CI：native、sanitizers、TLS、OpenWrt SDK 构建
+.github/workflows/     CI 与 tag 驱动的 Release 构建
 ```
 
 ## 设计说明

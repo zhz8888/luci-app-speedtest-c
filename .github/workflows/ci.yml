@@ -22,11 +22,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Static checks
-        # Parse JS/JSON/shell/Python before compiling.
+
+      - name: Install gettext
+        run: sudo apt-get update && sudo apt-get install -y gettext
+
+      - name: Static and format checks
+        # Parse JS/JSON/shell/Python and validate the translation catalogs.
         run: |
           set -euo pipefail
           node --check luci/htdocs/luci-static/resources/view/speedtest/overview.js
@@ -34,12 +39,18 @@ jobs:
           python3 -m json.tool luci/root/usr/share/rpcd/acl.d/luci-app-speedtest.json >/dev/null
           sh -n speedtestd/files/speedtest.init
           python3 -m py_compile tests/*.py
+          msgfmt --check -o /dev/null luci/po/zh_Hans/luci-app-speedtest.po
+          msgfmt --check -o /dev/null luci/po/templates/luci-app-speedtest.pot
+
       - name: Build (warnings as errors)
         run: make -f Makefile.dev -j"$(nproc)"
+
       - name: Unit tests
         run: make -f Makefile.dev test
+
       - name: Integration tests
         run: make -f Makefile.dev integration
+
       - name: Size gate
         # The stripped daemon must stay under the 300 KB budget.
         run: make -f Makefile.dev size
@@ -51,8 +62,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+
       - name: Build and unit tests
         run: make -f Makefile.dev asan
+
       - name: Integration tests
         env:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
@@ -66,14 +79,18 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
       - name: Install mbedTLS
         run: |
           sudo apt-get update
           sudo apt-get install -y libmbedtls-dev
+
       - name: Build
         run: make -f Makefile.dev clean && make -f Makefile.dev -j"$(nproc)" TLS=1
+
       - name: Unit tests
         run: make -f Makefile.dev test TLS=1
+
       - name: Integration tests
         run: python3 tests/integration.py --binary build/speedtestd
 
@@ -93,22 +110,27 @@ jobs:
             luci_branch: "openwrt-24.10"
     steps:
       - uses: actions/checkout@v4
+
       - name: Free disk space
         # SDK builds are large; reclaim runner space.
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           df -h
+
       - name: Install host dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential libncurses-dev libssl-dev \
             zlib1g-dev libelf-dev unzip rsync wget git python3 perl gawk gettext zstd
+
       - name: Download SDK
         # 23.05 ships .tar.xz; 24.10 switched to .tar.zst.
         run: |
           set -euo pipefail
           base="https://downloads.openwrt.org/releases/${{ matrix.release }}/targets/x86/64/"
-          sdk=$(curl -fsSL --retry 3 --retry-delay 2 "$base" | grep -oE 'openwrt-sdk-[^"]*Linux-x86_64\.tar\.(xz|zst)"' | head -n1 | tr -d '"')
+          sdk="$(curl -fsSL --retry 3 --retry-delay 2 "$base" \
+            | grep -oE 'openwrt-sdk-[^"]*Linux-x86_64\.tar\.(xz|zst)"' \
+            | head -n1 | tr -d '"')"
           test -n "$sdk"
           echo "Downloading $sdk"
           curl -fsSL --retry 3 --retry-delay 2 "$base$sdk" -o sdk.tar
@@ -118,6 +140,7 @@ jobs:
             *) tar -xJf sdk.tar -C sdk --strip-components=1 ;;
           esac
           test -f sdk/Makefile
+
       - name: Add packages and pin the LuCI feed
         # Copy the local packages and pin LuCI to the matching release branch.
         working-directory: sdk
@@ -130,8 +153,9 @@ jobs:
           grep -q "^src-git luci .*;${{ matrix.luci_branch }}$" feeds.conf
           ./scripts/feeds update luci
           ./scripts/feeds install -a -p luci
+
       - name: Configure
-        # Select both packages and let defconfig resolve dependencies.
+        # Select the backend, UI, and Simplified Chinese translation packages.
         working-directory: sdk
         run: |
           set -euo pipefail
@@ -139,12 +163,15 @@ jobs:
           cat >> .config <<'EOF'
           CONFIG_PACKAGE_speedtestd=m
           CONFIG_PACKAGE_luci-app-speedtest=m
+          CONFIG_PACKAGE_luci-i18n-speedtest-zh-cn=m
           EOF
           make defconfig
           grep -q '^CONFIG_PACKAGE_speedtestd=m$' .config
           grep -q '^CONFIG_PACKAGE_luci-app-speedtest=m$' .config
+          grep -q '^CONFIG_PACKAGE_luci-i18n-speedtest-zh-cn=m$' .config
+
       - name: Build packages
-        # Build the daemon and the LuCI app; V=s keeps failure context.
+        # Build the backend, LuCI app, and translation package; V=s keeps failure context.
         working-directory: sdk
         run: |
           set -euo pipefail
@@ -152,7 +179,10 @@ jobs:
           make -j"$(nproc)" package/luci/compile V=s
           find bin/packages -type f \
             \( -name 'speedtestd_*.ipk' -o -name 'luci-app-speedtest_*.ipk' \
-               -o -name 'speedtestd_*.apk' -o -name 'luci-app-speedtest_*.apk' \) -print
+               -o -name 'luci-i18n-speedtest-*.ipk' \
+               -o -name 'speedtestd_*.apk' -o -name 'luci-app-speedtest_*.apk' \
+               -o -name 'luci-i18n-speedtest-*.apk' \) -print
+
       - name: Upload packages
         # Publish the ipk/apk artifacts for inspection.
         uses: actions/upload-artifact@v4
@@ -163,5 +193,7 @@ jobs:
             sdk/bin/packages/**/speedtestd_*.apk
             sdk/bin/packages/**/luci-app-speedtest_*.ipk
             sdk/bin/packages/**/luci-app-speedtest_*.apk
+            sdk/bin/packages/**/luci-i18n-speedtest-*.ipk
+            sdk/bin/packages/**/luci-i18n-speedtest-*.apk
           if-no-files-found: error
           retention-days: 14

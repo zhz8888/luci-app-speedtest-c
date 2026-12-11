@@ -123,6 +123,8 @@ Package dependencies:
 
 `luci-app-speedtest` uses `luci.mk`, so the LuCI feed must be updated and installed first.
 
+Release assets published from a `v*.*.*` tag contain x86_64 packages for OpenWrt 23.05.5 and 24.10.0; each zip includes a `SHA256SUMS` file.
+
 ## Local build and test
 
 The native build does not require OpenWrt:
@@ -282,7 +284,7 @@ luci/                  LuCI view, CSS, menu, ACL, rpcd ucode plugin, translation
 tests/                 Unit tests, mock node, integration suite, LuCI harness
 docs/                  Protocol, architecture, and testing documents
 Makefile.dev           Native build and test entry point
-.github/workflows/     CI: native, sanitizers, TLS, OpenWrt SDK builds
+.github/workflows/     CI and tag-driven release builds
 ```
 
 ## Design notes

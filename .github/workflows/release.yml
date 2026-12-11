@@ -1,0 +1,252 @@
+name: Release
+
+# Build the OpenWrt packages for every supported SDK and attach them to a
+# GitHub release. Pushing a v*.*.* tag publishes automatically; a manual run can
+# release an existing tag and optionally keep the release as a draft.
+"on":
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release, for example v0.1.0"
+        required: true
+        type: string
+      draft:
+        description: "Keep the release as a draft"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  create-release:
+    name: Create draft release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 1
+
+      - name: Validate tag and package version
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$TAG"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "release tag must look like v0.1.0: $tag" >&2
+            exit 1
+          fi
+
+          version="${tag#v}"
+          pkg_version="$(sed -n 's/^PKG_VERSION:=//p' speedtestd/Makefile)"
+          if [ "$version" != "$pkg_version" ]; then
+            echo "tag $tag does not match PKG_VERSION $pkg_version" >&2
+            exit 1
+          fi
+
+          # Reuse a leftover draft, but never overwrite a published release.
+          state="$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null || true)"
+          case "$state" in
+            true)
+              gh release delete "$tag" --yes
+              ;;
+            false)
+              echo "release $tag is already published" >&2
+              exit 1
+              ;;
+          esac
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Create draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ${{ env.TAG }}
+          draft: true
+          generate_release_notes: true
+          body: |
+            OpenWrt packages for **x86_64**, built against OpenWrt 23.05.5 and 24.10.0.
+
+            Each zip contains the `speedtestd`, `luci-app-speedtest`, and
+            `luci-i18n-speedtest-zh-cn` packages plus `SHA256SUMS`.
+
+            Runtime dependencies (`luci-base`, `rpcd-mod-ucode`, `libmbedtls`,
+            and `ca-bundle`) come from the official OpenWrt feeds. Other
+            architectures are not built yet.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build:
+    name: OpenWrt ${{ matrix.release }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    needs: create-release
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - release: "23.05.5"
+            luci_branch: "openwrt-23.05"
+          - release: "24.10.0"
+            luci_branch: "openwrt-24.10"
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.create-release.outputs.tag }}
+
+      - name: Free disk space
+        # SDK builds are large; reclaim runner space.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libncurses-dev libssl-dev \
+            zlib1g-dev libelf-dev unzip rsync wget git python3 perl gawk gettext zip zstd
+
+      - name: Download SDK
+        # 23.05 ships .tar.xz; 24.10 switched to .tar.zst.
+        run: |
+          set -euo pipefail
+          base="https://downloads.openwrt.org/releases/${{ matrix.release }}/targets/x86/64/"
+          sdk="$(curl -fsSL --retry 3 --retry-delay 2 "$base" \
+            | grep -oE 'openwrt-sdk-[^"]*Linux-x86_64\.tar\.(xz|zst)"' \
+            | head -n1 | tr -d '"')"
+          test -n "$sdk"
+          echo "Downloading $sdk"
+          curl -fsSL --retry 3 --retry-delay 2 "$base$sdk" -o sdk.tar
+          mkdir -p sdk
+          case "$sdk" in
+            *.tar.zst) tar --zstd -xf sdk.tar -C sdk --strip-components=1 ;;
+            *) tar -xJf sdk.tar -C sdk --strip-components=1 ;;
+          esac
+          test -f sdk/Makefile
+
+      - name: Add packages and pin the LuCI feed
+        # Copy the local packages and pin LuCI to the matching release branch.
+        working-directory: sdk
+        run: |
+          set -euo pipefail
+          cp -r ../speedtestd package/
+          cp -r ../luci package/
+          [ -f feeds.conf ] || cp feeds.conf.default feeds.conf
+          sed -i -E "s#^(src-git luci [^;[:space:]]+).*#\1;${{ matrix.luci_branch }}#" feeds.conf
+          grep -q "^src-git luci .*;${{ matrix.luci_branch }}$" feeds.conf
+          ./scripts/feeds update luci
+          ./scripts/feeds install -a -p luci
+
+      - name: Configure
+        # Select the backend, UI, and Simplified Chinese translation packages.
+        working-directory: sdk
+        run: |
+          set -euo pipefail
+          make defconfig
+          cat >> .config <<'EOF'
+          CONFIG_PACKAGE_speedtestd=m
+          CONFIG_PACKAGE_luci-app-speedtest=m
+          CONFIG_PACKAGE_luci-i18n-speedtest-zh-cn=m
+          EOF
+          make defconfig
+          grep -q '^CONFIG_PACKAGE_speedtestd=m$' .config
+          grep -q '^CONFIG_PACKAGE_luci-app-speedtest=m$' .config
+          grep -q '^CONFIG_PACKAGE_luci-i18n-speedtest-zh-cn=m$' .config
+
+      - name: Build packages
+        # Build the backend, LuCI app, and translation package; V=s keeps failure context.
+        working-directory: sdk
+        run: |
+          set -euo pipefail
+          make -j"$(nproc)" package/speedtestd/compile V=s
+          make -j"$(nproc)" package/luci/compile V=s
+
+      - name: Package release assets
+        shell: bash
+        env:
+          VERSION: ${{ needs.create-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          asset="speedtestd-${VERSION}-openwrt-${{ matrix.release }}-x86_64"
+          mkdir -p dist
+
+          find sdk/bin/packages -type f \
+            \( -name 'speedtestd_*.ipk' -o -name 'luci-app-speedtest_*.ipk' \
+               -o -name 'luci-i18n-speedtest-*.ipk' \
+               -o -name 'speedtestd_*.apk' -o -name 'luci-app-speedtest_*.apk' \
+               -o -name 'luci-i18n-speedtest-*.apk' \) \
+            -exec cp -v {} dist/ \;
+
+          test "$(find dist -type f | wc -l)" -ge 3
+          (cd dist && find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 \
+            | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          zip -j "${asset}.zip" dist/*
+          sha256sum "${asset}.zip" > "${asset}.zip.sha256"
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.create-release.outputs.tag }}
+          draft: true
+          files: |
+            speedtestd-${{ needs.create-release.outputs.version }}-openwrt-${{ matrix.release }}-x86_64.zip
+            speedtestd-${{ needs.create-release.outputs.version }}-openwrt-${{ matrix.release }}-x86_64.zip.sha256
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish:
+    name: Publish release
+    if: ${{ !inputs.draft }}
+    needs: [ create-release, build ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.create-release.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false
+
+  cleanup:
+    name: Delete draft on failure
+    if: ${{ failure() }}
+    needs: [ create-release, build ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          state="$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null || true)"
+          if [ "$state" = "true" ]; then
+            gh release delete "$TAG" --yes
+          fi
