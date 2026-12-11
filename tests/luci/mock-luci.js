@@ -2,6 +2,7 @@
 
 /* Minimal LuCI environment used to render the view in a normal browser. */
 
+/* Minimal LuCI globals: resource URLs and language selection. */
 const L = {
 	env: { lang: 'zh_cn' },
 	resource: function(path) {
@@ -10,6 +11,7 @@ const L = {
 	url: function(path) { return '/' + path; }
 };
 
+/* Minimal LuCI E(): elements, attributes and event handlers. */
 function E(tag, attrs, children) {
 	const el = document.createElement(tag);
 	if (attrs) {
@@ -33,6 +35,7 @@ function E(tag, attrs, children) {
 	return el;
 }
 
+/* Collects ui.addNotification() calls in the harness panel. */
 const ui = {
 	addNotification: function(title, message, type) {
 		const line = E('div', { 'class': 'harness-notification' }, '[' + type + '] ' + message.textContent);
@@ -40,8 +43,10 @@ const ui = {
 	}
 };
 
+/* Minimal view.extend() implementation. */
 const view = { extend: function(obj) { return obj; } };
 
+/* Mock status returned by the simulated ubus methods. */
 let state = {
 	schema: 1, pid: 4242, phase: 'IDLE', backend: 'global', installed: true,
 	isp: 'China Telecom', ip: '203.0.113.7', sponsor: '电信', server: '北京',
@@ -49,8 +54,10 @@ let state = {
 	current_mbps: 0, progress: 0, error: null, failed_phase: null
 };
 
+/* Timer driving the simulated phase sequence. */
 let runTimer = null;
 
+/* Simulates CONNECTING -> PING -> DOWNLOAD -> UPLOAD -> DONE. */
 function startMockRun() {
 	if (runTimer)
 		return;
@@ -94,6 +101,7 @@ function startMockRun() {
 	}, 250);
 }
 
+/* Stops the simulation and returns the mock to IDLE. */
 function stopMockRun() {
 	if (runTimer) {
 		clearInterval(runTimer);
@@ -104,6 +112,7 @@ function stopMockRun() {
 	state.current_mbps = 0;
 }
 
+/* Mock ubus layer: status is a snapshot, start/stop drive the simulation. */
 const rpc = {
 	declare: function(def) {
 		return function() {
@@ -127,6 +136,7 @@ const rpc = {
 	}
 };
 
+/* Test hooks used by the manual harness. */
 window.harness = {
 	fail: function(message) {
 		state = Object.assign({}, state, {

@@ -1,3 +1,4 @@
+/* Daemon entry point: signals, instance lock, discovery and phases. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -22,6 +23,10 @@
 #include "url.h"
 #include "util.h"
 
+/*
+ * Measurement pacing and candidate limits. Ten probes at 200 ms mirror the
+ * app; the first three reachable candidates are tried by latency.
+ */
 #define VERSION "0.1.0"
 #define PING_COUNT 10
 #define PING_INTERVAL_MS 200
@@ -29,19 +34,23 @@
 #define PROBE_TIMEOUT_MS 4000
 #define MAX_PROBE_CANDIDATES 20
 
+/* Set by SIGINT/SIGTERM; every network loop polls it. */
 static _Atomic bool g_stop;
 
+/* Sets the global stop flag from SIGINT/SIGTERM. */
 static void on_signal(int sig)
 {
     (void)sig;
     atomic_store_explicit(&g_stop, true, memory_order_relaxed);
 }
 
+/* Context for the latency progress callback. */
 typedef struct {
     state_t *state;
     const char *path;
 } ping_progress_t;
 
+/* Publishes latency progress into the state file. */
 static void ping_progress_cb(void *ctx, int done, int total, double ms)
 {
     ping_progress_t *p = ctx;
@@ -53,6 +62,7 @@ static void ping_progress_cb(void *ctx, int done, int total, double ms)
         log_debug("state write failed: %s", err);
 }
 
+/* Writes the state file and logs failures. */
 static void write_state_or_log(state_t *state, const char *path)
 {
     char err[160];
@@ -60,6 +70,7 @@ static void write_state_or_log(state_t *state, const char *path)
         log_error("cannot write state file: %s", err);
 }
 
+/* Marks the current phase as failed and writes the final state. */
 static void set_failure(state_t *state, const char *phase, const char *message,
                         const char *path)
 {
@@ -73,6 +84,7 @@ static void set_failure(state_t *state, const char *phase, const char *message,
     log_error("%s failed: %s", failed[0] != '\0' ? failed : "test", message);
 }
 
+/* Resets the state to IDLE after a cancelled run. */
 static void set_idle(state_t *state, const char *path)
 {
     state_set_phase(state, "IDLE");
@@ -87,6 +99,7 @@ static void set_idle(state_t *state, const char *path)
     write_state_or_log(state, path);
 }
 
+/* Issues a session, retrying once on dovalid=2. */
 static bool session_issue(const node_t *node, const config_t *cfg,
                           const char *device, session_t *session,
                           const _Atomic bool *stop, char *err, size_t errlen)
@@ -105,6 +118,7 @@ static bool session_issue(const node_t *node, const config_t *cfg,
     return rc == CAICT_OK;
 }
 
+/* Copies sponsor/server labels from the node into state. */
 static void pick_node_metadata(state_t *state, const node_t *node)
 {
     const char *sponsor = node->oper[0] != '\0' ? node->oper : node->host_name;
@@ -115,6 +129,7 @@ static void pick_node_metadata(state_t *state, const node_t *node)
              (int)(sizeof(state->server) - 1), server);
 }
 
+/* Resolves the control plane or custom node and ranks candidates. */
 static bool build_candidates(const config_t *cfg, control_t *control,
                              node_t **nodes_out, size_t *count_out,
                              node_rank_t *rank, state_t *state,
@@ -200,6 +215,7 @@ static bool build_candidates(const config_t *cfg, control_t *control,
     return true;
 }
 
+/* State/path pair shared by the measurement helpers. */
 typedef struct {
     state_t *state;
     const char *path;
@@ -343,6 +359,7 @@ static int measure_candidate(const node_t *node, const run_ctx_t *ctx,
     return 0;
 }
 
+/* Runs discovery, probing and the per-candidate measurement loop. */
 static int run_test(const config_t *cfg, state_t *state, char *err, size_t errlen)
 {
     char device[32];
@@ -359,6 +376,7 @@ static int run_test(const config_t *cfg, state_t *state, char *err, size_t errle
     node_t *nodes = NULL;
     size_t node_count = 0;
     node_rank_t rank = { 0 };
+    /* Resolve the control plane or custom node and rank candidates. */
     if (!build_candidates(cfg, &control, &nodes, &node_count, &rank, state,
                           &g_stop, err, errlen))
         return -1;
@@ -372,6 +390,7 @@ static int run_test(const config_t *cfg, state_t *state, char *err, size_t errle
 
     state_set_phase(state, "CONNECTING");
     write_state_or_log(state, cfg->state_path);
+    /* One probe per candidate, then keep only the fastest fallback set. */
     if (nodes_probe(&rank, cfg->ping_mode, PROBE_TIMEOUT_MS, cfg->ca_file,
                     &g_stop) != 0) {
         if (stop_requested(&g_stop)) {
@@ -392,6 +411,7 @@ static int run_test(const config_t *cfg, state_t *state, char *err, size_t errle
     bool delivered = false;
     int rc = -1;
 
+    /* Try candidates until one delivers data; after that, failures are final. */
     for (size_t i = 0; i < rank.count; i++) {
         if (stop_requested(&g_stop)) {
             snprintf(err, errlen, "cancelled");
@@ -408,6 +428,7 @@ static int run_test(const config_t *cfg, state_t *state, char *err, size_t errle
     nodes_rank_free(&rank);
     free(nodes);
 
+    /* Success: publish DONE with the final rates. */
     if (rc == 0) {
         state_set_phase(state, "DONE");
         state->progress = 1.0;
@@ -423,6 +444,7 @@ static int run_test(const config_t *cfg, state_t *state, char *err, size_t errle
     return -1;
 }
 
+/* Parses arguments, takes the instance lock and runs one test. */
 int main(int argc, char **argv)
 {
     signal(SIGPIPE, SIG_IGN);
@@ -453,6 +475,7 @@ int main(int argc, char **argv)
         free(dir);
     }
 
+    /* One daemon per state file; a second run exits 3. */
     char lock_path[PATH_MAX];
     int n = snprintf(lock_path, sizeof(lock_path), "%s.lock", cfg.state_path);
     int lock_fd = -1;
@@ -475,6 +498,7 @@ int main(int argc, char **argv)
     log_info("speedtestd %s starting (backend=%s, duration=%ds, threads=%d)",
              VERSION, cfg.backend, cfg.duration_s, transfer_worker_limit(cfg.threads));
 
+    /* TLS is only needed when the control plane is used over https. */
     if (cfg.custom_url[0] == '\0' &&
         strncmp(cfg.control_url, "https://", 8) == 0) {
         if (tls_init(cfg.ca_file, err, sizeof(err)) != 0) {
@@ -490,11 +514,13 @@ int main(int argc, char **argv)
         }
     }
 
+    /* Publish CONNECTING before discovery so the UI leaves IDLE immediately. */
     state_t state;
     state_init(&state, cfg.backend);
     state_set_phase(&state, "CONNECTING");
     write_state_or_log(&state, cfg.state_path);
 
+    /* Run the test and persist DONE, FAILED or IDLE before exiting. */
     err[0] = '\0';
     rc = run_test(&cfg, &state, err, sizeof(err));
 

@@ -1,3 +1,4 @@
+/* URL parsing, validation and RFC 3986 query escaping. */
 #include "url.h"
 
 #include <arpa/inet.h>
@@ -5,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Copies a bounded string field, rejecting empty or oversized input. */
 static bool copy_field(char *dst, size_t dstlen, const char *src, size_t srclen)
 {
     if (srclen == 0 || srclen >= dstlen)
@@ -14,11 +16,13 @@ static bool copy_field(char *dst, size_t dstlen, const char *src, size_t srclen)
     return true;
 }
 
+/* Only http and https are accepted. */
 static bool scheme_supported(const char *scheme)
 {
     return strcmp(scheme, "http") == 0 || strcmp(scheme, "https") == 0;
 }
 
+/* Validates IPv4/IPv6 literals and RFC 1035 hostnames. */
 bool url_valid_host(const char *host)
 {
     if (host == NULL || *host == '\0')
@@ -55,6 +59,7 @@ bool url_valid_host(const char *host)
     return label > 0 && host[len - 1] != '-';
 }
 
+/* Validates a decimal port in 1..65535. */
 bool url_valid_port(const char *port)
 {
     if (port == NULL || *port == '\0')
@@ -70,6 +75,7 @@ bool url_valid_port(const char *port)
     return value > 0;
 }
 
+/* Parses scheme, authority, port and path; rejects userinfo. */
 bool url_parse(const char *raw, url_t *u, char *err, size_t errlen)
 {
     memset(u, 0, sizeof(*u));
@@ -194,6 +200,7 @@ bool url_parse(const char *raw, url_t *u, char *err, size_t errlen)
     return true;
 }
 
+/* Joins URL components, bracketing IPv6 hosts. */
 bool url_build(const char *scheme, const char *host, const char *port,
                const char *path, char *out, size_t outlen)
 {
@@ -204,6 +211,7 @@ bool url_build(const char *scheme, const char *host, const char *port,
     return n > 0 && (size_t)n < outlen;
 }
 
+/* Parses a base URL and rebuilds scheme://host:port. */
 bool url_normalize_base(const char *raw, char *out, size_t outlen,
                         char *err, size_t errlen)
 {
@@ -213,11 +221,13 @@ bool url_normalize_base(const char *raw, char *out, size_t outlen,
     return url_build(u.scheme, u.host, u.port, "", out, outlen);
 }
 
+/* Returns true for https URLs. */
 bool url_is_https(const url_t *u)
 {
     return strcmp(u->scheme, "https") == 0;
 }
 
+/* Appends RFC 3986 query escaping (space becomes +). */
 void url_encode_append(sbuf_t *b, const char *value)
 {
     static const char hex[] = "0123456789ABCDEF";

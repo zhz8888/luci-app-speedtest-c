@@ -1,6 +1,11 @@
 #ifndef SPEEDTEST_NODES_H
 #define SPEEDTEST_NODES_H
 
+/*
+ * Node filtering/ranking and latency probing. Ranking mirrors the Go client
+ * (city 4, operator 2, province 1) so the same region wins in both versions.
+ */
+
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -8,11 +13,13 @@
 #include "control.h"
 #include "stats.h"
 
+/* Ranked view over the node array owned by control_match_servers(). */
 typedef struct {
     const node_t **items;
     size_t count;
 } node_rank_t;
 
+/* Called after every latency attempt; ms is -1 on failure. */
 typedef void (*ping_cb_t)(void *ctx, int done, int total, double ms);
 
 void nodes_rank_free(node_rank_t *r);

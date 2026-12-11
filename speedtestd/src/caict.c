@@ -1,3 +1,4 @@
+/* CAICT node protocol: token, dovald session and release. */
 #include "caict.h"
 
 #include <ctype.h>
@@ -10,11 +11,13 @@
 #include "url.h"
 #include "util.h"
 
+/* dovalid identity and timeouts; the token salt is fixed by the app. */
 #define IE_UA "Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko"
 #define TOKEN_SALT "12345555"
 #define ISSUE_TIMEOUT_MS 15000
 #define RELEASE_TIMEOUT_MS 3000
 
+/* Computes the dovalid token from the model, device and timestamp. */
 void caict_compute_token(const char *model, const char *device_id,
                          const char *unix_ts, int bandwidth, char out[33])
 {
@@ -22,16 +25,20 @@ void caict_compute_token(const char *model, const char *device_id,
     char h1[33], h2[33];
 
     snprintf(buf, sizeof(buf), "model=%s&imei=%s", model, device_id);
+    /* h1 binds the model and device id. */
     md5_hex(buf, strlen(buf), h1);
     snprintf(buf, sizeof(buf), "stime=%s&band=%d&rand=%s",
              unix_ts, bandwidth, TOKEN_SALT);
+    /* h2 binds the timestamp, bandwidth and fixed salt. */
     md5_hex(buf, strlen(buf), h2);
 
     char both[80];
     snprintf(both, sizeof(both), "%s%s", h1, h2);
+    /* The request token is md5(h1 + h2). */
     md5_hex(both, strlen(both), out);
 }
 
+/* Builds the node base URL, bracketing IPv6 literals. */
 void caict_node_base(const node_t *node, char *out, size_t outlen)
 {
     bool v6 = strchr(node->host_ip, ':') != NULL;
@@ -39,6 +46,7 @@ void caict_node_base(const node_t *node, char *out, size_t outlen)
              v6 ? "[" : "", node->host_ip, v6 ? "]" : "", node->port);
 }
 
+/* Validates the canonical 8-4-4-4-12 UUID form. */
 static bool is_uuid(const char *s)
 {
     if (strlen(s) != 36)
@@ -54,6 +62,7 @@ static bool is_uuid(const char *s)
     return true;
 }
 
+/* Issues a node session and maps dovalid responses. */
 int caict_issue_session(const node_t *node, const char *device_id, int bandwidth,
                         const char *ca_file, session_t *out,
                         const _Atomic bool *stop, char *err, size_t errlen)
@@ -117,6 +126,7 @@ int caict_issue_session(const node_t *node, const char *device_id, int bandwidth
     sbuf_free(&body);
     st_trim(answer);
 
+    /* Only a complete 1-{UUID} answer authorizes a session. */
     if (strncmp(answer, "1-", 2) == 0 && is_uuid(answer + 2)) {
         memcpy(out->key, answer + 2, 36);
         out->key[36] = '\0';
@@ -124,6 +134,7 @@ int caict_issue_session(const node_t *node, const char *device_id, int bandwidth
                  (int)(sizeof(out->ts) - 1), ts);
         return CAICT_OK;
     }
+    /* Map the node's short status codes to caller decisions. */
     if (strcmp(answer, "0") == 0 || strcmp(answer, "0-") == 0) {
         snprintf(err, errlen, "node busy");
         return CAICT_ERR_BUSY;
@@ -140,6 +151,7 @@ int caict_issue_session(const node_t *node, const char *device_id, int bandwidth
     return CAICT_ERR_INVALID;
 }
 
+/* Best-effort POST that ends the node session. */
 void caict_release_session(const node_t *node, const char *uuid,
                            const char *ca_file, const _Atomic bool *stop,
                            int timeout_ms)

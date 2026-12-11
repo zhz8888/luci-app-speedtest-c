@@ -1,3 +1,4 @@
+/* Node filtering, ranking and latency probing. */
 #define _GNU_SOURCE
 #include "nodes.h"
 
@@ -12,8 +13,10 @@
 #include "url.h"
 #include "util.h"
 
+/* Bounded parallelism for the one-shot candidate probes. */
 #define PROBE_THREADS 8
 
+/* Releases the ranked pointer array. */
 void nodes_rank_free(node_rank_t *r)
 {
     free(r->items);
@@ -21,6 +24,7 @@ void nodes_rank_free(node_rank_t *r)
     r->count = 0;
 }
 
+/* Case-insensitive substring test. */
 static bool contains_ci(const char *haystack, const char *needle)
 {
     if (needle == NULL || *needle == '\0')
@@ -42,6 +46,7 @@ static bool contains_ci(const char *haystack, const char *needle)
     return found;
 }
 
+/* Scores a node by province, operator and city matches. */
 static int node_score(const node_t *n, const char *province, const char *city,
                       const char *oper)
 {
@@ -55,6 +60,7 @@ static int node_score(const node_t *n, const char *province, const char *city,
     return score;
 }
 
+/* Applies the province/city/operator/keyword filters. */
 static bool node_matches(const node_t *n, const char *province, const char *city,
                          const char *oper, const char *keyword)
 {
@@ -74,11 +80,13 @@ static bool node_matches(const node_t *n, const char *province, const char *city
     return true;
 }
 
+/* Sort key: score first, original index for stable ordering. */
 typedef struct {
     int score;
     size_t index;
 } scored_t;
 
+/* Sorts by score descending, then by original index. */
 static int scored_cmp(const void *a, const void *b)
 {
     const scored_t *x = a, *y = b;
@@ -87,6 +95,7 @@ static int scored_cmp(const void *a, const void *b)
     return x->index < y->index ? -1 : (x->index > y->index ? 1 : 0);
 }
 
+/* Filters, scores and truncates the candidate list. */
 int nodes_rank(const node_t *nodes, size_t count,
                const char *province, const char *city, const char *oper,
                const char *keyword, int max_keep, node_rank_t *out)
@@ -96,6 +105,7 @@ int nodes_rank(const node_t *nodes, size_t count,
     if (count == 0)
         return -1;
 
+    /* Score matches, then sort and truncate to the probe limit. */
     scored_t *scored = calloc(count, sizeof(*scored));
     if (scored == NULL)
         return -1;
@@ -127,6 +137,7 @@ int nodes_rank(const node_t *nodes, size_t count,
     return 0;
 }
 
+/* Builds an http://host:port/ URL for a probe. */
 static void node_url(const node_t *node, url_t *u)
 {
     memset(u, 0, sizeof(*u));
@@ -136,6 +147,7 @@ static void node_url(const node_t *node, url_t *u)
     snprintf(u->path, sizeof(u->path), "/");
 }
 
+/* Shared queue and latency slots for the probe workers. */
 typedef struct {
     node_rank_t *rank;
     double *latency;
@@ -146,6 +158,7 @@ typedef struct {
     _Atomic size_t next;
 } probe_ctx_t;
 
+/* Drains the candidate queue and records one latency per node. */
 static void *probe_worker(void *arg)
 {
     probe_ctx_t *ctx = arg;
@@ -170,6 +183,7 @@ static void *probe_worker(void *arg)
             rc = http_probe(&u, "speedtestd/0.1", ctx->timeout_ms,
                             ctx->ca_file, ctx->stop, &status, err, sizeof(err));
         }
+        /* Accept any HTTP status below 500, including 404. */
         if (rc == 0 && (strcmp(ctx->ping_mode, "tcp") == 0 || status < 500))
             ctx->latency[i] = (double)(mono_ms() - start);
         else
@@ -180,6 +194,7 @@ static void *probe_worker(void *arg)
     return NULL;
 }
 
+/* Probes candidates in parallel, drops failures and sorts by RTT. */
 int nodes_probe(node_rank_t *rank, const char *ping_mode, int timeout_ms,
                 const char *ca_file, const _Atomic bool *stop)
 {
@@ -197,6 +212,7 @@ int nodes_probe(node_rank_t *rank, const char *ping_mode, int timeout_ms,
         return -1;
     atomic_init(&ctx.next, 0);
 
+    /* Probe in parallel; the atomic index drains the queue. */
     size_t threads = rank->count < PROBE_THREADS ? rank->count : PROBE_THREADS;
     pthread_t tids[PROBE_THREADS];
     size_t started = 0;
@@ -225,6 +241,7 @@ int nodes_probe(node_rank_t *rank, const char *ping_mode, int timeout_ms,
         order[n] = ctx.latency[i];
         n++;
     }
+    /* Insertion sort keeps equal RTTs in their original order. */
     for (size_t i = 1; i < n; i++) {
         const node_t *item = live[i];
         double lat = order[i];
@@ -245,6 +262,7 @@ int nodes_probe(node_rank_t *rank, const char *ping_mode, int timeout_ms,
     return n > 0 ? 0 : -1;
 }
 
+/* Runs the sequential latency probes for the measurement phase. */
 int nodes_ping(const node_t *node, const char *ping_mode, int count,
                int interval_ms, int timeout_ms, const char *ca_file,
                const _Atomic bool *stop, ping_stats_t *stats,
@@ -270,6 +288,7 @@ int nodes_ping(const node_t *node, const char *ping_mode, int count,
                             &status, err, sizeof(err));
         }
         double ms = (double)(mono_ms() - start);
+        /* HTTP probes accept any status below 500, including 404. */
         if (rc == 0 && (strcmp(ping_mode, "tcp") == 0 || status < 500)) {
             ping_stats_add(stats, ms);
             if (cb != NULL)
@@ -292,6 +311,7 @@ int nodes_ping(const node_t *node, const char *ping_mode, int count,
     return stats->count > 0 ? 0 : -1;
 }
 
+/* Builds a custom node from host:port or an http URL. */
 int node_from_url(const char *raw, node_t *node, char *err, size_t errlen)
 {
     memset(node, 0, sizeof(*node));

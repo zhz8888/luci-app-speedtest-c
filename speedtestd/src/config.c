@@ -1,3 +1,4 @@
+/* Command-line configuration and validation. */
 #define _GNU_SOURCE
 #include "config.h"
 
@@ -9,9 +10,11 @@
 #include "util.h"
 #include "tls.h"
 
+/* Defaults match the CAICT app and the OpenWrt package configuration. */
 #define DEFAULT_CONTROL_URL "https://dlcv2.cnspeedtest.cn:8443"
 #define DEFAULT_CA_FILE "/etc/ssl/certs/ca-certificates.crt"
 
+/* Fills defaults for every option. */
 void config_init(config_t *cfg)
 {
     memset(cfg, 0, sizeof(*cfg));
@@ -30,6 +33,7 @@ void config_init(config_t *cfg)
     cfg->verbose = false;
 }
 
+/* Prints the command-line help. */
 void config_usage(FILE *out, const char *prog)
 {
     fprintf(out,
@@ -62,6 +66,7 @@ void config_usage(FILE *out, const char *prog)
         prog);
 }
 
+/* Copies a bounded option value and reports overflow. */
 static int copy_opt(char *dst, size_t dstlen, const char *value,
                     const char *name, char *err, size_t errlen)
 {
@@ -73,6 +78,7 @@ static int copy_opt(char *dst, size_t dstlen, const char *value,
     return CONFIG_OK;
 }
 
+/* Parses options, validates ranges and normalizes URLs. */
 int config_parse(config_t *cfg, int argc, char **argv, char *err, size_t errlen)
 {
     enum {
@@ -248,6 +254,7 @@ int config_parse(config_t *cfg, int argc, char **argv, char *err, size_t errlen)
         return CONFIG_ERROR;
     }
 
+    /* Validate ranges and reject unsupported backends. */
     if (strcmp(cfg->backend, "global") != 0) {
         snprintf(err, errlen, "unsupported backend '%s' (only global is implemented)",
                  cfg->backend);
@@ -274,6 +281,7 @@ int config_parse(config_t *cfg, int argc, char **argv, char *err, size_t errlen)
         return CONFIG_ERROR;
     }
 
+    /* Normalize the control base and the optional custom node URL. */
     url_t u;
     if (!url_parse(cfg->control_url, &u, err, errlen))
         return CONFIG_ERROR;

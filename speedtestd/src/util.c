@@ -1,3 +1,4 @@
+/* Growable buffers, clocks, random bytes, strings and atomic file writes. */
 #define _GNU_SOURCE
 #include "util.h"
 
@@ -15,6 +16,7 @@
 #include <sys/random.h>
 #endif
 
+/* Initializes an empty buffer with no allocation. */
 void sbuf_init(sbuf_t *b)
 {
     b->data = NULL;
@@ -22,6 +24,7 @@ void sbuf_init(sbuf_t *b)
     b->cap = 0;
 }
 
+/* Releases the backing allocation. */
 void sbuf_free(sbuf_t *b)
 {
     free(b->data);
@@ -29,6 +32,7 @@ void sbuf_free(sbuf_t *b)
     b->len = b->cap = 0;
 }
 
+/* Empties the buffer while keeping its allocation. */
 void sbuf_reset(sbuf_t *b)
 {
     b->len = 0;
@@ -36,6 +40,7 @@ void sbuf_reset(sbuf_t *b)
         b->data[0] = '\0';
 }
 
+/* Ensures room for extra bytes plus the NUL terminator. */
 bool sbuf_reserve(sbuf_t *b, size_t extra)
 {
     if (extra > SIZE_MAX - b->len - 1)
@@ -59,6 +64,7 @@ bool sbuf_reserve(sbuf_t *b, size_t extra)
     return true;
 }
 
+/* Appends raw bytes and keeps the buffer NUL terminated. */
 bool sbuf_append(sbuf_t *b, const void *data, size_t len)
 {
     if (len == 0)
@@ -71,16 +77,19 @@ bool sbuf_append(sbuf_t *b, const void *data, size_t len)
     return true;
 }
 
+/* Appends a NUL-terminated string. */
 bool sbuf_append_str(sbuf_t *b, const char *s)
 {
     return s != NULL && sbuf_append(b, s, strlen(s));
 }
 
+/* Appends one byte. */
 bool sbuf_append_char(sbuf_t *b, char c)
 {
     return sbuf_append(b, &c, 1);
 }
 
+/* Formats and appends printf-style output. */
 bool sbuf_appendf(sbuf_t *b, const char *fmt, ...)
 {
     va_list ap;
@@ -103,6 +112,7 @@ bool sbuf_appendf(sbuf_t *b, const char *fmt, ...)
     return true;
 }
 
+/* Hands the buffer to the caller and resets the sbuf. */
 char *sbuf_steal(sbuf_t *b)
 {
     char *p = b->data;
@@ -111,6 +121,7 @@ char *sbuf_steal(sbuf_t *b)
     return p;
 }
 
+/* Monotonic milliseconds for timeouts and rate sampling. */
 uint64_t mono_ms(void)
 {
     struct timespec ts;
@@ -118,11 +129,13 @@ uint64_t mono_ms(void)
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
+/* Wall-clock seconds for protocol timestamps. */
 int64_t unix_seconds(void)
 {
     return (int64_t)time(NULL);
 }
 
+/* Sleeps for at least the requested time, retrying on EINTR. */
 void sleep_ms(unsigned ms)
 {
     struct timespec ts = {
@@ -133,6 +146,7 @@ void sleep_ms(unsigned ms)
         ;
 }
 
+/* Fills buf from getrandom()/urandom, with a PRNG fallback for tests. */
 void rand_bytes(uint8_t *buf, size_t len)
 {
     if (len == 0)
@@ -175,6 +189,7 @@ void rand_bytes(uint8_t *buf, size_t len)
     atomic_store_explicit(&state, s, memory_order_relaxed);
 }
 
+/* Writes nchars lowercase hex digits plus a NUL terminator. */
 void rand_hex(char *out, size_t nchars)
 {
     static const char digits[] = "0123456789abcdef";
@@ -188,6 +203,7 @@ void rand_hex(char *out, size_t nchars)
     out[nchars] = '\0';
 }
 
+/* Writes nchars uppercase hex digits (CAICT device id format). */
 void rand_hex_upper(char *out, size_t nchars)
 {
     rand_hex(out, nchars);
@@ -195,6 +211,7 @@ void rand_hex_upper(char *out, size_t nchars)
         out[i] = (char)toupper((unsigned char)out[i]);
 }
 
+/* Duplicates a string, tolerating NULL. */
 char *st_strdup(const char *s)
 {
     if (s == NULL)
@@ -206,6 +223,7 @@ char *st_strdup(const char *s)
     return p;
 }
 
+/* Duplicates at most n bytes of a string. */
 char *st_strndup(const char *s, size_t n)
 {
     char *p = malloc(n + 1);
@@ -216,6 +234,7 @@ char *st_strndup(const char *s, size_t n)
     return p;
 }
 
+/* Trims leading and trailing ASCII whitespace in place. */
 void st_trim(char *s)
 {
     if (s == NULL)
@@ -230,11 +249,13 @@ void st_trim(char *s)
         s[--n] = '\0';
 }
 
+/* Returns true when s starts with prefix. */
 bool st_has_prefix(const char *s, const char *prefix)
 {
     return s != NULL && prefix != NULL && strncmp(s, prefix, strlen(prefix)) == 0;
 }
 
+/* Returns true when s ends with suffix. */
 bool st_has_suffix(const char *s, const char *suffix)
 {
     if (s == NULL || suffix == NULL)
@@ -243,6 +264,7 @@ bool st_has_suffix(const char *s, const char *suffix)
     return n >= m && strcmp(s + n - m, suffix) == 0;
 }
 
+/* Case-insensitive ASCII equality; NULL only equals NULL. */
 bool st_ieq(const char *a, const char *b)
 {
     if (a == NULL || b == NULL)
@@ -256,6 +278,7 @@ bool st_ieq(const char *a, const char *b)
     return *a == *b;
 }
 
+/* Parses a complete decimal int; returns 0 on success. */
 int st_parse_int(const char *s, int *out)
 {
     if (s == NULL || *s == '\0')
@@ -269,6 +292,7 @@ int st_parse_int(const char *s, int *out)
     return 0;
 }
 
+/* Parses a complete decimal int64; returns 0 on success. */
 int st_parse_i64(const char *s, int64_t *out)
 {
     if (s == NULL || *s == '\0')
@@ -282,6 +306,7 @@ int st_parse_i64(const char *s, int64_t *out)
     return 0;
 }
 
+/* Creates every missing directory component. */
 bool mkdir_p(const char *path, mode_t mode)
 {
     if (path == NULL || *path == '\0')
@@ -306,6 +331,7 @@ bool mkdir_p(const char *path, mode_t mode)
     return true;
 }
 
+/* Returns a malloc'ed dirname; the caller frees it. */
 char *path_dirname(const char *path)
 {
     if (path == NULL)
@@ -318,6 +344,7 @@ char *path_dirname(const char *path)
     return st_strndup(path, (size_t)(slash - path));
 }
 
+/* Writes a temp file, fsyncs and renames it over path. */
 bool write_file_atomic(const char *path, const char *data, size_t len,
                        char *err, size_t errlen)
 {

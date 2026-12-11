@@ -1,11 +1,15 @@
+# Native build and test entry point. The OpenWrt packages have their own
+# Makefiles under speedtestd/ and luci/.
 CC ?= cc
 CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Werror -pthread
 CPPFLAGS ?=
 LDFLAGS ?= -pthread
 LDLIBS ?=
 BUILD ?= build
+# TLS=1 enables mbedTLS and links the three mbedTLS libraries.
 TLS ?= 0
 
+# Sources shared by the daemon and the unit tests.
 SRCDIR := speedtestd/src
 SRCS := $(wildcard $(SRCDIR)/*.c)
 LIB_SRCS := $(filter-out $(SRCDIR)/main.c,$(SRCS))
@@ -17,8 +21,10 @@ CPPFLAGS += -DHAVE_MBEDTLS
 LDLIBS += -lmbedtls -lmbedx509 -lmbedcrypto
 endif
 
+# Build and test targets.
 .PHONY: all test test-all asan clean integration size
 
+# Build the daemon.
 all: $(BUILD)/speedtestd
 
 $(BUILD):
@@ -36,19 +42,24 @@ $(BUILD)/unit_tests.o: tests/unit_tests.c | $(BUILD)
 $(BUILD)/unit_tests: $(LIB_OBJS) $(BUILD)/unit_tests.o
 	$(CC) $(LDFLAGS) $^ -o $@ $(LDLIBS) -lm
 
+# Build and run the unit tests.
 test: $(BUILD)/unit_tests
 	./$(BUILD)/unit_tests
 
+# Run the mock-node end-to-end suite.
 integration: $(BUILD)/speedtestd
 	python3 tests/integration.py --binary $(BUILD)/speedtestd
 
+# Unit and end-to-end tests.
 test-all: test integration
 
+# Enforce the stripped-size budget (300 KB).
 size: $(BUILD)/speedtestd
 	@cp $< $(BUILD)/speedtestd.size
 	@strip $(BUILD)/speedtestd.size 2>/dev/null || true
 	@bytes=$$(stat -c%s $(BUILD)/speedtestd.size); echo "speedtestd (stripped): $$bytes bytes"; rm -f $(BUILD)/speedtestd.size; test $$bytes -le 307200
 
+# Rebuild with ASan/UBSan and run the unit tests.
 asan:
 	$(MAKE) -f Makefile.dev clean
 	$(MAKE) -f Makefile.dev -j4 \
@@ -60,5 +71,6 @@ asan:
 		LDFLAGS="-pthread -fsanitize=address,undefined" \
 		test
 
+# Remove all build outputs.
 clean:
 	rm -rf $(BUILD)

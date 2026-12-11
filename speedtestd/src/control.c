@@ -1,3 +1,4 @@
+/* CAICT control plane: IP location and live node discovery. */
 #include "control.h"
 
 #include <stdio.h>
@@ -10,16 +11,19 @@
 #include "url.h"
 #include "util.h"
 
+/* Control requests are bounded in time and size. */
 #define CONTROL_TIMEOUT_MS 15000
 #define CONTROL_MAX_BODY   (4u << 20)
 #define CONTROL_UA \
     "Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko"
 
+/* Vendor mirrors tried after the configured base; the working one is sticky. */
 static const char *const MIRRORS[] = {
     "https://dlc.duoweisoft.com:8096",
     "http://dlcv2.duoweisoft.com:8088",
 };
 
+/* Fills the control-plane identity and CA defaults. */
 void control_init(control_t *c, const char *base, const char *ca_file,
                   const char *device_id)
 {
@@ -31,6 +35,7 @@ void control_init(control_t *c, const char *base, const char *ca_file,
     snprintf(c->device_id, sizeof(c->device_id), "%s", device_id);
 }
 
+/* Builds one control URL and performs a bounded GET. */
 static int control_get(const char *base, const char *path, const char *query,
                        const char *ca_file, sbuf_t *body,
                        const _Atomic bool *stop, char *err, size_t errlen)
@@ -81,6 +86,7 @@ static int control_get_failover(control_t *c, const char *path,
     return last_rc == HTTP_ERR_CANCELED ? HTTP_ERR_CANCELED : HTTP_ERR_IO;
 }
 
+/* Appends one URL-encoded query parameter. */
 static void query_append(sbuf_t *q, const char *key, const char *value, bool first)
 {
     if (!first)
@@ -90,6 +96,7 @@ static void query_append(sbuf_t *q, const char *key, const char *value, bool fir
     url_encode_append(q, value != NULL ? value : "");
 }
 
+/* Parses the pipe-delimited getIpLocSP response. */
 static int parse_ip_loc(const char *body, ip_loc_t *loc, char *err, size_t errlen)
 {
     char *copy = st_strdup(body);
@@ -123,6 +130,7 @@ static int parse_ip_loc(const char *body, ip_loc_t *loc, char *err, size_t errle
         st_trim(loc->city_code);
     }
 
+    /* Region is a JSON array; fall back to the raw string on parse errors. */
     json_value *region = json_parse(parts[1], strlen(parts[1]));
     if (region != NULL && json_type_of(region) == JSON_ARRAY) {
         size_t n = json_array_len(region);
@@ -144,6 +152,7 @@ static int parse_ip_loc(const char *body, ip_loc_t *loc, char *err, size_t errle
     return 0;
 }
 
+/* Resolves the caller IP/region with mirror failover. */
 int control_resolve(control_t *c, ip_loc_t *loc, const _Atomic bool *stop,
                     char *err, size_t errlen)
 {
@@ -162,6 +171,7 @@ int control_resolve(control_t *c, ip_loc_t *loc, const _Atomic bool *stop,
     return rc;
 }
 
+/* Copies a node JSON field as text. */
 static void node_text(const json_value *obj, const char *key,
                       char *out, size_t outlen)
 {
@@ -169,6 +179,7 @@ static void node_text(const json_value *obj, const char *key,
     json_field_text(obj, key, out, outlen);
 }
 
+/* Reports whether a hostid or address is already present. */
 static bool node_seen(node_t *nodes, size_t count, const node_t *candidate)
 {
     char addr[320];
@@ -184,6 +195,7 @@ static bool node_seen(node_t *nodes, size_t count, const node_t *candidate)
     return false;
 }
 
+/* Trims brackets and validates a node host. */
 static int filter_host(char *host)
 {
     st_trim(host);
@@ -195,6 +207,7 @@ static int filter_host(char *host)
     return url_valid_host(host) ? 0 : -1;
 }
 
+/* Fetches, validates and deduplicates the live node list. */
 int control_match_servers(control_t *c, const ip_loc_t *loc,
                           node_t **out, size_t *count,
                           const _Atomic bool *stop,
@@ -211,6 +224,7 @@ int control_match_servers(control_t *c, const ip_loc_t *loc,
     sbuf_t query, body;
     sbuf_init(&query);
     sbuf_init(&body);
+    /* Query mirrors the app's mobilematch parameters. */
     sbuf_append_char(&query, '?');
     query_append(&query, "ip", loc->outer_ip, true);
     query_append(&query, "network", "4", false);
@@ -232,6 +246,7 @@ int control_match_servers(control_t *c, const ip_loc_t *loc,
         return rc;
     }
 
+    /* Reject malformed JSON and non-array responses outright. */
     json_value *root = json_parse(body.data != NULL ? body.data : "",
                                   body.len);
     sbuf_free(&body);
@@ -268,6 +283,7 @@ int control_match_servers(control_t *c, const ip_loc_t *loc,
         if (node.oper[0] == '\0')
             snprintf(node.oper, sizeof(node.oper), "%s", oper);
 
+        /* Drop incomplete or invalid nodes before ranking. */
         if (node.host_id[0] == '\0' || node.host_name[0] == '\0')
             continue;
         if (filter_host(node.host_ip) != 0 || !url_valid_port(node.port))

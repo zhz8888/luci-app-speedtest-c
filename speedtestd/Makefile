@@ -1,6 +1,7 @@
-# CAICT speed test backend (C) for OpenWrt
+# OpenWrt package for the C daemon: one binary, procd script and UCI defaults.
 include $(TOPDIR)/rules.mk
 
+# Package metadata. PKG_NAME matches the installed binary and init service.
 PKG_NAME:=speedtestd
 PKG_VERSION:=0.1.0
 PKG_RELEASE:=1
@@ -25,17 +26,20 @@ define Package/speedtestd/description
   and confirmed upload, and writes a state file consumed by luci-app-speedtest.
 endef
 
+# Build from the in-tree sources; there is no download step.
 define Build/Prepare
 	rm -rf $(PKG_BUILD_DIR)
 	mkdir -p $(PKG_BUILD_DIR)
 	$(CP) ./src/* $(PKG_BUILD_DIR)/
 endef
 
+# Size, hardening and dead-code elimination flags for the target.
 TARGET_CFLAGS += -Os -ffunction-sections -fdata-sections \
 	-fstack-protector-strong -D_FORTIFY_SOURCE=2 \
 	-fno-unwind-tables -fno-asynchronous-unwind-tables
 TARGET_LDFLAGS += -Wl,--gc-sections -s
 
+# Compile every C source into one dynamically linked binary.
 define Build/Compile
 	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) -DHAVE_MBEDTLS \
 		-o $(PKG_BUILD_DIR)/speedtestd \
@@ -43,6 +47,7 @@ define Build/Compile
 		$(TARGET_LDFLAGS) -lmbedtls -lmbedx509 -lmbedcrypto -lpthread -lm
 endef
 
+# Install the daemon, procd script and UCI defaults.
 define Package/speedtestd/install
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/speedtestd $(1)/usr/bin/speedtestd

@@ -1,3 +1,4 @@
+/* Thread-safe line logger for the daemon and its workers. */
 #include "log.h"
 
 #include <pthread.h>
@@ -6,10 +7,12 @@
 #include <string.h>
 #include <time.h>
 
+/* Shared sink and verbosity; log_write() serializes access. */
 static FILE *log_fp;
 static bool log_verbose;
 static pthread_mutex_t log_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* Opens the log file for append, falling back to stderr. */
 void log_init(const char *path, bool verbose)
 {
     log_verbose = verbose;
@@ -23,6 +26,7 @@ void log_init(const char *path, bool verbose)
     log_fp = stderr;
 }
 
+/* Closes the log file when it is not stderr. */
 void log_close(void)
 {
     pthread_mutex_lock(&log_lock);
@@ -33,6 +37,7 @@ void log_close(void)
     pthread_mutex_unlock(&log_lock);
 }
 
+/* Formats one timestamped line under the logger mutex. */
 static void log_write(const char *level, const char *fmt, va_list ap)
 {
     char stamp[32];
@@ -50,6 +55,7 @@ static void log_write(const char *level, const char *fmt, va_list ap)
     pthread_mutex_unlock(&log_lock);
 }
 
+/* Logs only when --verbose is active. */
 void log_debug(const char *fmt, ...)
 {
     if (!log_verbose)
@@ -60,6 +66,7 @@ void log_debug(const char *fmt, ...)
     va_end(ap);
 }
 
+/* Logs an informational message. */
 void log_info(const char *fmt, ...)
 {
     va_list ap;
@@ -68,6 +75,7 @@ void log_info(const char *fmt, ...)
     va_end(ap);
 }
 
+/* Logs a warning. */
 void log_warn(const char *fmt, ...)
 {
     va_list ap;
@@ -76,6 +84,7 @@ void log_warn(const char *fmt, ...)
     va_end(ap);
 }
 
+/* Logs an error. */
 void log_error(const char *fmt, ...)
 {
     va_list ap;

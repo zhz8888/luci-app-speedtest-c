@@ -14,9 +14,11 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+# Fixed values copied from the CAICT app's node protocol.
 TOKEN_SALT = "12345555"
 UPLOAD_BOUNDARY = "00content0boundary00"
 UPLOAD_SUFFIX = b"\r\n--" + UPLOAD_BOUNDARY.encode() + b"--\r\n"
+# CAICT-styled 403 body used for unknown sessions.
 FORBIDDEN_BODY = (
     b"<html><body><div style='text-align:center'>"
     b"<h1 style='margin-top: 10px;'>403 Forbidden!</h1><hr>"
@@ -24,7 +26,9 @@ FORBIDDEN_BODY = (
 )
 
 
+# Thread-safe counters for the mock server.
 class Stats:
+    # Initializes the counters and the issued-session set.
     def __init__(self):
         self.lock = threading.Lock()
         self.issued = 0
@@ -37,6 +41,7 @@ class Stats:
         self.download_bytes = 0
         self.issued_keys = set()
 
+    # Returns a copy of the counters for /mock/stats.
     def snapshot(self):
         with self.lock:
             return {
@@ -52,6 +57,7 @@ class Stats:
             }
 
 
+# Rebuilds the CAICT token exactly as the daemon does.
 def expected_token(model, imei, ts, bandwidth):
     h1 = hashlib.md5(f"model={model}&imei={imei}".encode()).hexdigest()
     h2 = hashlib.md5(
@@ -60,17 +66,21 @@ def expected_token(model, imei, ts, bandwidth):
     return hashlib.md5((h1 + h2).encode()).hexdigest()
 
 
+# Loopback HTTP handler for the control plane and node endpoints.
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "mock-caict/1.0"
 
+    # Silences the default per-request log.
     def log_message(self, fmt, *args):
         pass
 
+    # Shortcut to the server-wide statistics.
     @property
     def stats(self):
         return self.server.stats
 
+    # Writes a response, optionally chunked, and closes the connection.
     def send_body(self, code, body=b"", ctype="text/plain; charset=utf-8",
                   chunked=False, close=True):
         self.send_response(code)
@@ -97,6 +107,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
 
+    # Routes control-plane, stats and node GET endpoints.
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path
@@ -131,6 +142,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_body(404, b"not found")
 
+    # Routes dovalid release and upload POST endpoints.
     def do_POST(self):
         parsed = urlparse(self.path)
         if parsed.path == "/speed/dovalid":
@@ -141,6 +153,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_body(404, b"not found")
 
+    # Validates the token or releases an issued session.
     def handle_dovalid(self, parsed):
         query = parse_qs(parsed.query, keep_blank_values=True)
         key = query.get("key", [""])[0]
@@ -185,6 +198,7 @@ class Handler(BaseHTTPRequestHandler):
             self.stats.tokens_ok += 1
         self.send_body(200, ("1-" + key).encode())
 
+    # Streams the synthetic payload only for issued sessions.
     def handle_download(self, parsed):
         query = parse_qs(parsed.query, keep_blank_values=True)
         key = query.get("key", [""])[0]
@@ -216,6 +230,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    # Drains a multipart upload and counts its payload.
     def handle_upload(self):
         key = self.headers.get("Key", "")
         with self.stats.lock:
@@ -259,6 +274,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_body(200, b"0")
 
 
+# Starts the loopback mock server and publishes its port.
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=0)

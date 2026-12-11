@@ -1,37 +1,50 @@
+/*
+ * LuCI view for the CAICT speed test. It polls speedtest.status over ubus,
+ * renders the gauge ported from the infoscreen plugin, and exposes start/stop
+ * plus the backend switch. The root is fixed full-screen over the LuCI shell.
+ */
 'use strict';
 'require view';
 'require rpc';
 'require ui';
 
+/* ubus methods exported by /usr/share/rpcd/ucode/speedtest.uc. */
 const callStatus = rpc.declare({ object: 'speedtest', method: 'status', expect: {} });
 const callStart = rpc.declare({ object: 'speedtest', method: 'start', params: [ 'backend' ], expect: {} });
 const callStop = rpc.declare({ object: 'speedtest', method: 'stop', expect: {} });
 const callBackend = rpc.declare({ object: 'speedtest', method: 'backend', params: [ 'backend' ], expect: {} });
 
+/* Non-linear gauge marks in Mbps; the dial interpolates between them. */
 const MARKS = [ 0, 5, 10, 50, 100, 250, 500, 1000 ];
 const SEGMENTS = MARKS.length - 1;
+/* Gauge geometry in the 196x196 SVG viewBox. */
 const SWEEP = 270;
 const START = 135;
 const RADIUS = 92;
 const HUB = 98;
 const NEEDLE_TIP = 61;
 
+/* Phase sets used by rendering and polling decisions. */
 const BUSY = { CONNECTING: true, PING: true, DOWNLOAD: true, UPLOAD: true };
 const RUNNING = { CONNECTING: true, PING: true, DOWNLOAD: true, UPLOAD: true };
 const METERED = { DOWNLOAD: true, UPLOAD: true };
 
+/* Resolved once per render; LuCI reloads the module when the language changes. */
 const ZH = (L.env.lang || '').toLowerCase().indexOf('zh') === 0;
 
+/* Returns the Chinese or English string for the current LuCI language. */
 function t(zh, en) {
 	return ZH ? zh : en;
 }
 
+/* Latest speedtest.status response, merged into the view state. */
 let state = {
 	phase: 'IDLE', backend: 'global', installed: false,
 	isp: '', ip: '', sponsor: '', server: '',
 	ping_ms: 0, jitter_ms: 0, download_mbps: 0, upload_mbps: 0,
 	current_mbps: 0, progress: 0, error: null
 };
+/* DOM/render bookkeeping: root, gauge marks, polling, dialogs, animation. */
 let rootEl = null;
 let markViews = [];
 let pollTimer = null;
@@ -43,23 +56,28 @@ let dialog = null;
 let shown = 0;
 let tween = 0;
 
+/* Queries a node inside the app root. */
 function q(sel) {
 	return rootEl ? rootEl.querySelector(sel) : null;
 }
 
+/* Formats a non-negative value, or an em dash when unset. */
 function fmt(value, digits) {
 	return value > 0 ? value.toFixed(digits) : '—';
 }
 
+/* Maps a backend id to its display label. */
 function backendLabel(id) {
 	return id === 'global' ? t('全球网测', 'CAICT') : (id || '—');
 }
 
+/* Converts a gauge angle and radius to SVG coordinates. */
 function polar(degrees, radius) {
 	let a = degrees * Math.PI / 180;
 	return { x: HUB + radius * Math.cos(a), y: HUB + radius * Math.sin(a) };
 }
 
+/* Builds an SVG arc path for the gauge. */
 function arcPath(from, to, radius) {
 	let sweep = to - from;
 	if (!(sweep > 0.01))
@@ -70,6 +88,7 @@ function arcPath(from, to, radius) {
 	return `M${a.x.toFixed(2)} ${a.y.toFixed(2)}A${radius} ${radius} 0 ${large} 1 ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
 }
 
+/* Creates an SVG element with the given attributes. */
 function svgEl(name, attrs) {
 	let node = document.createElementNS('http://www.w3.org/2000/svg', name);
 	for (let key in attrs)
@@ -77,6 +96,7 @@ function svgEl(name, attrs) {
 	return node;
 }
 
+/* Builds the static gauge arc and tick labels. */
 function buildGauge() {
 	let bg = q('#st-gauge-bg');
 	if (!bg)
@@ -97,6 +117,7 @@ function buildGauge() {
 	}
 }
 
+/* Points the needle at the current speed. */
 function paintNeedle(degrees) {
 	let tip = polar(degrees, NEEDLE_TIP);
 	let a = degrees * Math.PI / 180;
@@ -110,6 +131,7 @@ function paintNeedle(degrees) {
 		`${(HUB + dy * 4).toFixed(2)},${(HUB - dx * 4).toFixed(2)}`);
 }
 
+/* Maps Mbps onto the non-linear tick scale (0..1). */
 function speedToNorm(mbps) {
 	if (!(mbps > 0))
 		return 0;
@@ -120,6 +142,7 @@ function speedToNorm(mbps) {
 	return 1;
 }
 
+/* Shows the live rate or ping inside the dial. */
 function paintReadout() {
 	let value = '···';
 	let unit = '';
@@ -142,6 +165,7 @@ function paintReadout() {
 		unitEl.textContent = unit;
 }
 
+/* Repaints the arc, ticks, needle and readout. */
 function paintGauge() {
 	let at = speedToNorm(shown);
 	let degrees = START + SWEEP * at;
@@ -155,6 +179,7 @@ function paintGauge() {
 	paintReadout();
 }
 
+/* Animates the displayed rate toward the target. */
 function showRate(target) {
 	cancelAnimationFrame(tween);
 	tween = 0;
@@ -179,6 +204,7 @@ function showRate(target) {
 	tween = requestAnimationFrame(step);
 }
 
+/* Renders the whole view from the current state. */
 function paint() {
 	if (!rootEl)
 		return;
@@ -213,6 +239,7 @@ function paint() {
 	if (readout) readout.hidden = !busy;
 	let needle = q('#st-needle-group');
 	if (needle) {
+		/* SVG elements do not reflect the hidden IDL property; toggle the attribute. */
 		if (METERED[state.phase])
 			needle.removeAttribute('hidden');
 		else
@@ -244,16 +271,19 @@ function paint() {
 	showRate(METERED[state.phase] ? state.current_mbps : 0);
 }
 
+/* Schedules the next status poll (250 ms busy, 2 s idle). */
 function schedulePoll(delay) {
 	if (destroyed || !rootEl || !document.body.contains(rootEl))
 		return;
 	clearTimeout(pollTimer);
 	let wait = delay;
 	if (wait == null)
+		/* While the daemon is starting, poll fast even if state is still IDLE. */
 		wait = BUSY[state.phase] ? 250 : (Date.now() < startGraceUntil ? 250 : 2000);
 	pollTimer = setTimeout(pollNow, wait);
 }
 
+/* Merges a status response, repaints and schedules the next poll. */
 function applyStatus(next) {
 	if (!next || typeof next !== 'object') {
 		schedulePoll(2000);
@@ -267,6 +297,7 @@ function applyStatus(next) {
 	schedulePoll();
 }
 
+/* Fetches status once, guarding against overlapping polls. */
 function pollNow() {
 	if (destroyed)
 		return Promise.resolve();
@@ -282,6 +313,7 @@ function pollNow() {
 	});
 }
 
+/* Runs an RPC action, reports errors and refreshes status. */
 function act(fn, args) {
 	if (pending)
 		return Promise.resolve();
@@ -299,11 +331,13 @@ function act(fn, args) {
 	});
 }
 
+/* Closes the backend sheet. */
 function closeDialog() {
 	dialog = null;
 	paint();
 }
 
+/* Opens the backend sheet when the test is idle. */
 function openBackend() {
 	if (pending || BUSY[state.phase])
 		return;
@@ -311,6 +345,7 @@ function openBackend() {
 	paint();
 }
 
+/* Starts a test, or explains that speedtestd is missing. */
 function begin() {
 	if (pending || BUSY[state.phase])
 		return;
@@ -321,19 +356,23 @@ function begin() {
 			'error');
 		return;
 	}
+	/* Poll quickly for 3 s to cover procd's start latency. */
 	startGraceUntil = Date.now() + 3000;
 	act(callStart, [ state.backend || 'global' ]);
 }
 
+/* Stops the running test. */
 function stopRun() {
 	act(callStop, []);
 }
 
+/* Switches the backend; only global is implemented. */
 function chooseBackend(id) {
 	if (id === state.backend) {
 		closeDialog();
 		return;
 	}
+	/* Only the CAICT backend exists in this version. */
 	if (id !== 'global') {
 		ui.addNotification(null,
 			E('p', {}, t('speedtest.net 后端尚未实现。', 'The speedtest.net backend is not implemented yet.')),
@@ -343,6 +382,7 @@ function chooseBackend(id) {
 	act(callBackend, [ id ]).then(closeDialog);
 }
 
+/* Returns to the previous LuCI page. */
 function goBack() {
 	if (window.history.length > 1)
 		window.history.back();
@@ -350,6 +390,7 @@ function goBack() {
 		window.location.href = L.url('admin/status/overview');
 }
 
+/* Keyboard shortcuts: Enter starts, Escape closes the sheet. */
 function onKey(ev) {
 	if (dialog) {
 		if (ev.key === 'Escape') {
@@ -364,12 +405,14 @@ function onKey(ev) {
 	}
 }
 
+/* Stops polling when the page is hidden. */
 function cleanup() {
 	destroyed = true;
 	clearTimeout(pollTimer);
 	document.removeEventListener('keydown', onKey);
 }
 
+/* Adds the view stylesheet once. */
 function injectCss() {
 	if (document.querySelector('link[data-speedtest-css]'))
 		return;
@@ -380,6 +423,7 @@ function injectCss() {
 	}));
 }
 
+/* Builds the full-screen DOM and the static SVG. */
 function build() {
 	let root = E('div', { 'class': 'speedtest-app', 'data-phase': 'IDLE' }, [
 		E('button', { 'class': 'st-exit', 'type': 'button', 'title': t('返回', 'Back'), 'click': goBack }, '×'),
@@ -471,6 +515,7 @@ function build() {
 	return root;
 }
 
+/* LuCI view entry point: build once and start polling. */
 return view.extend({
 	render: function() {
 		destroyed = false;

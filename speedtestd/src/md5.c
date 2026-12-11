@@ -5,6 +5,7 @@
 
 #include "util.h"
 
+/* RFC 1321 per-round constants and rotation amounts. */
 static const uint32_t K[64] = {
     0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee,
     0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
@@ -31,11 +32,13 @@ static const unsigned char S[64] = {
     6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
 };
 
+/* 32-bit left rotation used by the compression function. */
 static inline uint32_t rotl(uint32_t x, unsigned n)
 {
     return (x << n) | (x >> (32 - n));
 }
 
+/* Processes one 64-byte block into the running state. */
 static void md5_transform(uint32_t state[4], const unsigned char block[64])
 {
     uint32_t m[16];
@@ -46,6 +49,7 @@ static void md5_transform(uint32_t state[4], const unsigned char block[64])
                ((uint32_t)block[i * 4 + 3] << 24);
 
     uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
+    /* Four 16-step rounds selected by i. */
     for (int i = 0; i < 64; i++) {
         uint32_t f;
         int g;
@@ -74,6 +78,7 @@ static void md5_transform(uint32_t state[4], const unsigned char block[64])
     state[3] += d;
 }
 
+/* Initializes the RFC 1321 state. */
 void md5_init(md5_ctx *ctx)
 {
     ctx->state[0] = 0x67452301;
@@ -84,6 +89,7 @@ void md5_init(md5_ctx *ctx)
     ctx->buffer_len = 0;
 }
 
+/* Streams data into the compression function. */
 void md5_update(md5_ctx *ctx, const void *data, size_t len)
 {
     const unsigned char *p = data;
@@ -110,6 +116,7 @@ void md5_update(md5_ctx *ctx, const void *data, size_t len)
     }
 }
 
+/* Appends padding and the bit length, then emits the digest. */
 void md5_final(md5_ctx *ctx, unsigned char digest[16])
 {
     uint64_t bits = ctx->count * 8;
@@ -129,6 +136,7 @@ void md5_final(md5_ctx *ctx, unsigned char digest[16])
     }
 }
 
+/* One-shot MD5 to 32 lowercase hex digits. */
 void md5_hex(const void *data, size_t len, char out[33])
 {
     static const char hex[] = "0123456789abcdef";

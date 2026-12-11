@@ -1,9 +1,11 @@
+/* Welford moving-window statistics and ping summaries. */
 #include "stats.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
+/* Allocates the ring buffers and derives the EWMA parameters. */
 void welford_init(welford_t *w, double cycle_seconds, double frequency_seconds)
 {
     memset(w, 0, sizeof(*w));
@@ -24,6 +26,7 @@ void welford_init(welford_t *w, double cycle_seconds, double frequency_seconds)
     }
 }
 
+/* Releases the ring buffers. */
 void welford_free(welford_t *w)
 {
     free(w->vector);
@@ -31,6 +34,7 @@ void welford_free(welford_t *w)
     w->vector = w->moving = NULL;
 }
 
+/* Sample variance of the global-average window. */
 static double welford_variance(const welford_t *w)
 {
     if (w->n < 2)
@@ -38,6 +42,7 @@ static double welford_variance(const welford_t *w)
     return w->sum / (double)(w->n - 1);
 }
 
+/* Adds one sample and reports window stability. */
 bool welford_update(welford_t *w, double global_avg, double value)
 {
     if (w->cap <= 0 || w->vector == NULL)
@@ -75,6 +80,7 @@ bool welford_update(welford_t *w, double global_avg, double value)
     return w->stable >= w->stable_threshold && w->steps > w->min_steps;
 }
 
+/* Blends the EWMA and the moving-window mean. */
 double welford_ewma(const welford_t *w)
 {
     if (w->n <= 0)
@@ -82,11 +88,13 @@ double welford_ewma(const welford_t *w)
     return w->ewma_mean * 0.5 + (w->moving_avg / (double)w->n) * 0.5;
 }
 
+/* Initializes an empty RTT sample set. */
 void ping_stats_init(ping_stats_t *s)
 {
     memset(s, 0, sizeof(*s));
 }
 
+/* Releases the RTT samples. */
 void ping_stats_free(ping_stats_t *s)
 {
     free(s->samples);
@@ -94,6 +102,7 @@ void ping_stats_free(ping_stats_t *s)
     s->count = s->cap = 0;
 }
 
+/* Records a successful RTT. */
 void ping_stats_add(ping_stats_t *s, double ms)
 {
     s->attempts++;
@@ -110,12 +119,14 @@ void ping_stats_add(ping_stats_t *s, double ms)
     s->samples[s->count++] = ms;
 }
 
+/* Records a failed probe. */
 void ping_stats_fail(ping_stats_t *s)
 {
     s->attempts++;
     s->failures++;
 }
 
+/* Computes mean/min/max/jitter/loss from the samples. */
 void ping_stats_summary(const ping_stats_t *s, double *avg, double *min,
                         double *max, double *jitter, double *loss_pct)
 {

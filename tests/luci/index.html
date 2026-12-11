@@ -14,6 +14,7 @@
 <body>
 <div id="app"></div>
 <div id="notifications"></div>
+<!-- The real view is evaluated with mock LuCI globals so it can run without a router. -->
 <script src="mock-luci.js"></script>
 <script>
 	fetch('/luci/htdocs/luci-static/resources/view/speedtest/overview.js')

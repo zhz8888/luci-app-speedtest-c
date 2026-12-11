@@ -1,3 +1,4 @@
+/* Unit tests for the pure, parsing and state helper layers. */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +15,7 @@
 
 static int failures;
 
+/* Small assertion helper: prints file:line and counts failures. */
 #define CHECK(cond, ...) do { \
     if (!(cond)) { \
         fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
@@ -23,12 +25,14 @@ static int failures;
     } \
 } while (0)
 
+/* Compares strings and reports the expected and actual values. */
 static void check_str(const char *got, const char *want, const char *what)
 {
     if (got == NULL || strcmp(got, want) != 0)
         CHECK(0, "%s: got %s, want %s", what, got != NULL ? got : "(null)", want);
 }
 
+/* Checks the three RFC 1321 reference vectors. */
 static void test_md5(void)
 {
     char out[33];
@@ -41,6 +45,7 @@ static void test_md5(void)
     check_str(out, "9e107d9d372bb6826bd81d3542a419d6", "md5 fox");
 }
 
+/* Pins the token vector shared with the Go reference client. */
 static void test_token(void)
 {
     /* Pinned by the Go reference (caict.ComputeToken). */
@@ -49,6 +54,7 @@ static void test_token(void)
     check_str(token, "d70ffad3a2a8c761f2a2d055de1fdbf4", "token vector");
 }
 
+/* Exercises URL parsing, validation, normalization and escaping. */
 static void test_url(void)
 {
     url_t u;
@@ -92,6 +98,7 @@ static void test_url(void)
     sbuf_free(&b);
 }
 
+/* Parses arrays and unicode escapes; rejects malformed input. */
 static void test_json(void)
 {
     const char *text = "[{\"hostid\":1,\"hostname\":\"node\",\"city\":\"北京\"},"
@@ -122,6 +129,7 @@ static void test_json(void)
     CHECK(json_parse(bad, strlen(bad)) == NULL, "reject malformed json");
 }
 
+/* Verifies window convergence and the stability signal. */
 static void test_welford(void)
 {
     welford_t w;
@@ -138,6 +146,7 @@ static void test_welford(void)
     welford_free(&w);
 }
 
+/* Checks mean/min/max/jitter and loss accounting. */
 static void test_ping_stats(void)
 {
     ping_stats_t s;
@@ -161,6 +170,7 @@ static void test_ping_stats(void)
     ping_stats_free(&s);
 }
 
+/* Writes and re-parses a state file. */
 static void test_state(void)
 {
     char dir[] = "/tmp/speedtest-test-XXXXXX";
@@ -198,6 +208,7 @@ static void test_state(void)
     rmdir(dir);
 }
 
+/* Checks dirname and host validation helpers. */
 static void test_paths(void)
 {
     char *dir = path_dirname("/tmp/speedtest/state.json");
@@ -209,6 +220,7 @@ static void test_paths(void)
     CHECK(!url_valid_host("-bad.com"), "invalid host");
 }
 
+/* Runs all test groups and returns non-zero on failures. */
 int main(void)
 {
     test_md5();

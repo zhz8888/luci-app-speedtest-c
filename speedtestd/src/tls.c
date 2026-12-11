@@ -1,3 +1,8 @@
+/*
+ * TLS transport for the control plane. With HAVE_MBEDTLS the connection is a
+ * verified mbedTLS client (CA chain + SNI/hostname); the fallback branch keeps
+ * the rest of the daemon linkable for http-only deployments.
+ */
 #include "tls.h"
 
 #include <errno.h>
@@ -17,22 +22,26 @@
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
 
+/* One verified client connection; the socket fd stays owned by http_conn_t. */
 typedef struct {
     mbedtls_ssl_context ssl;
     mbedtls_ssl_config conf;
     int fd;
 } tls_conn_t;
 
+/* Process-wide mbedTLS state, initialized once by tls_init(). */
 static mbedtls_entropy_context g_entropy;
 static mbedtls_ctr_drbg_context g_ctr_drbg;
 static mbedtls_x509_crt g_cacert;
 static bool g_initialized;
 
+/* Reports whether this build includes mbedTLS. */
 bool tls_available(void)
 {
     return true;
 }
 
+/* Formats an mbedTLS error with its human-readable detail. */
 static int fail(char *err, size_t errlen, const char *what, int code)
 {
     char detail[160] = "";
@@ -42,6 +51,7 @@ static int fail(char *err, size_t errlen, const char *what, int code)
     return -1;
 }
 
+/* Initializes entropy, CTR-DRBG and the CA bundle once. */
 int tls_init(const char *ca_file, char *err, size_t errlen)
 {
     if (g_initialized)
@@ -68,6 +78,7 @@ int tls_init(const char *ca_file, char *err, size_t errlen)
     return 0;
 }
 
+/* Frees the global mbedTLS contexts; safe on a zeroed state. */
 void tls_cleanup(void)
 {
     mbedtls_x509_crt_free(&g_cacert);
@@ -76,6 +87,7 @@ void tls_cleanup(void)
     g_initialized = false;
 }
 
+/* Polls in short slices so the stop flag is checked while waiting. */
 static int wait_fd(int fd, short events, int slice_ms, const _Atomic bool *stop)
 {
     struct pollfd pfd = { .fd = fd, .events = events };
@@ -95,6 +107,7 @@ static int wait_fd(int fd, short events, int slice_ms, const _Atomic bool *stop)
     return 1;
 }
 
+/* mbedTLS BIO callback; EAGAIN maps to WANT_WRITE so the caller polls. */
 static int bio_send(void *ctx, const unsigned char *buf, size_t len)
 {
     int fd = *(int *)ctx;
@@ -108,6 +121,7 @@ static int bio_send(void *ctx, const unsigned char *buf, size_t len)
     return MBEDTLS_ERR_NET_SEND_FAILED;
 }
 
+/* mbedTLS BIO callback; EAGAIN maps to WANT_READ so the caller polls. */
 static int bio_recv(void *ctx, unsigned char *buf, size_t len)
 {
     int fd = *(int *)ctx;
@@ -121,6 +135,7 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len)
     return MBEDTLS_ERR_NET_RECV_FAILED;
 }
 
+/* Builds a verified client, performs the handshake and checks the peer. */
 void *tls_connect(int fd, const char *host, int timeout_ms,
                   const _Atomic bool *stop, char *err, size_t errlen)
 {
@@ -142,6 +157,7 @@ void *tls_connect(int fd, const char *host, int timeout_ms,
                                           MBEDTLS_SSL_PRESET_DEFAULT);
     if (ret != 0)
         goto tls_fail;
+    /* Never downgrade to VERIFY_NONE: the control plane carries session data. */
     mbedtls_ssl_conf_authmode(&c->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_rng(&c->conf, mbedtls_ctr_drbg_random, &g_ctr_drbg);
     mbedtls_ssl_conf_ca_chain(&c->conf, &g_cacert, NULL);
@@ -153,6 +169,7 @@ void *tls_connect(int fd, const char *host, int timeout_ms,
         goto tls_fail;
     mbedtls_ssl_set_bio(&c->ssl, &c->fd, bio_send, bio_recv, NULL);
 
+    /* Non-blocking handshake: WANT_* means poll and retry until the deadline. */
     uint64_t deadline = mono_ms() + (uint64_t)timeout_ms;
     for (;;) {
         if (stop_requested(stop)) {
@@ -178,6 +195,7 @@ void *tls_connect(int fd, const char *host, int timeout_ms,
         goto tls_fail;
     }
 
+    /* VERIFY_REQUIRED already fails the handshake; keep the explicit check. */
     uint32_t flags = mbedtls_ssl_get_verify_result(&c->ssl);
     if (flags != 0) {
         char detail[200] = "";
@@ -196,6 +214,7 @@ tls_fail_quiet:
     return NULL;
 }
 
+/* Reads with an inactivity deadline; progress resets the timer. */
 int tls_read(void *conn, void *buf, size_t len, int timeout_ms,
              const _Atomic bool *stop)
 {
@@ -226,6 +245,7 @@ int tls_read(void *conn, void *buf, size_t len, int timeout_ms,
     }
 }
 
+/* Writes the whole buffer with the same deadline/cancel semantics as reads. */
 int tls_write(void *conn, const void *buf, size_t len, int timeout_ms,
               const _Atomic bool *stop)
 {
@@ -258,6 +278,7 @@ int tls_write(void *conn, const void *buf, size_t len, int timeout_ms,
     return (int)off;
 }
 
+/* Sends close_notify (best effort) and frees the TLS context, not the fd. */
 void tls_close(void *conn)
 {
     tls_conn_t *c = conn;
@@ -271,11 +292,18 @@ void tls_close(void *conn)
 
 #else /* !HAVE_MBEDTLS */
 
+/*
+ * Non-TLS build: every entry point fails with a clear error so an http-only
+ * deployment still links. The stubs intentionally ignore their arguments.
+ */
+
+/* No TLS backend in this build. */
 bool tls_available(void)
 {
     return false;
 }
 
+/* Reports that TLS was not compiled in. */
 int tls_init(const char *ca_file, char *err, size_t errlen)
 {
     (void)ca_file;
@@ -283,10 +311,12 @@ int tls_init(const char *ca_file, char *err, size_t errlen)
     return -1;
 }
 
+/* Nothing to release. */
 void tls_cleanup(void)
 {
 }
 
+/* Always fails with a clear message. */
 void *tls_connect(int fd, const char *host, int timeout_ms,
                   const _Atomic bool *stop, char *err, size_t errlen)
 {
@@ -298,6 +328,7 @@ void *tls_connect(int fd, const char *host, int timeout_ms,
     return NULL;
 }
 
+/* Always reports an error. */
 int tls_read(void *conn, void *buf, size_t len, int timeout_ms,
              const _Atomic bool *stop)
 {
@@ -309,6 +340,7 @@ int tls_read(void *conn, void *buf, size_t len, int timeout_ms,
     return -1;
 }
 
+/* Always reports an error. */
 int tls_write(void *conn, const void *buf, size_t len, int timeout_ms,
               const _Atomic bool *stop)
 {
@@ -320,6 +352,7 @@ int tls_write(void *conn, const void *buf, size_t len, int timeout_ms,
     return -1;
 }
 
+/* Nothing to close. */
 void tls_close(void *conn)
 {
     (void)conn;

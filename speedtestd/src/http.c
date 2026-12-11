@@ -1,3 +1,4 @@
+/* HTTP/1.1 client with poll-based deadlines and cancellation. */
 #define _GNU_SOURCE
 #include "http.h"
 
@@ -16,8 +17,10 @@
 
 #include "tls.h"
 
+/* Refuse absurd header blocks before allocating further. */
 #define MAX_HEADER_BYTES (64 * 1024)
 
+/* Initializes a connection with no socket. */
 void http_conn_init(http_conn_t *c)
 {
     memset(c, 0, sizeof(*c));
@@ -25,6 +28,7 @@ void http_conn_init(http_conn_t *c)
     c->io_timeout_ms = 10000;
 }
 
+/* Closes TLS and the socket; safe to call twice. */
 void http_conn_close(http_conn_t *c)
 {
     if (c == NULL)
@@ -64,6 +68,7 @@ static int wait_fd(int fd, short events, int slice_ms, const _Atomic bool *stop,
     }
 }
 
+/* Switches the socket to non-blocking mode. */
 static int set_nonblocking(int fd)
 {
     int flags = fcntl(fd, F_GETFL, 0);
@@ -72,6 +77,7 @@ static int set_nonblocking(int fd)
     return fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
+/* Connects one resolved address with a poll-based timeout. */
 static int tcp_connect_addr(const struct addrinfo *ai, int timeout_ms,
                             const _Atomic bool *stop)
 {
@@ -107,6 +113,7 @@ static int tcp_connect_addr(const struct addrinfo *ai, int timeout_ms,
     return fd;
 }
 
+/* Resolves, connects and handshakes; 0 on success. */
 int http_connect(http_conn_t *c, const url_t *u, int connect_timeout_ms,
                  int io_timeout_ms, const char *ca_file,
                  const _Atomic bool *stop, char *err, size_t errlen)
@@ -169,11 +176,14 @@ int http_connect(http_conn_t *c, const url_t *u, int connect_timeout_ms,
     return 0;
 }
 
+/* Reads from the plain socket or TLS connection, draining prebuf first. */
 static int conn_read(http_conn_t *c, void *buf, size_t len,
                      const _Atomic bool *stop);
+/* Writes to the plain socket or TLS connection with deadline resets. */
 static int conn_write(http_conn_t *c, const void *buf, size_t len,
                       const _Atomic bool *stop);
 
+/* Sends the whole buffer, honoring cancellation and timeouts. */
 int http_send_all(http_conn_t *c, const void *data, size_t len,
                   const _Atomic bool *stop)
 {
@@ -183,6 +193,7 @@ int http_send_all(http_conn_t *c, const void *data, size_t len,
     return rc < 0 ? rc : HTTP_ERR_IO;
 }
 
+/* Formats a request fragment and sends it. */
 int http_sendf(http_conn_t *c, const _Atomic bool *stop, const char *fmt, ...)
 {
     va_list ap;
@@ -268,6 +279,7 @@ static int conn_read(http_conn_t *c, void *buf, size_t len,
     }
 }
 
+/* Finds the CRLFCRLF terminator of the header block. */
 static const char *find_header_end(const char *data, size_t len)
 {
     if (len < 4)
@@ -280,6 +292,7 @@ static const char *find_header_end(const char *data, size_t len)
     return NULL;
 }
 
+/* Copies one case-insensitive header value. */
 static void header_value(const char *headers, size_t len, const char *name,
                          char *out, size_t outlen)
 {
@@ -319,6 +332,7 @@ static void header_value(const char *headers, size_t len, const char *name,
     }
 }
 
+/* Reads and parses the status line and headers. */
 int http_read_headers(http_conn_t *c, http_response_t *r,
                       const _Atomic bool *stop, char *err, size_t errlen)
 {
@@ -372,6 +386,7 @@ int http_read_headers(http_conn_t *c, http_response_t *r,
         snprintf(err, errlen, "HTTP body overflows the read buffer");
         return HTTP_ERR_PROTOCOL;
     }
+    /* Keep body bytes that arrived with the headers for later reads. */
     if (leftover > 0)
         memcpy(c->prebuf, head.data + consumed, leftover);
     c->prebuf_len = leftover;
@@ -402,6 +417,7 @@ int http_read_headers(http_conn_t *c, http_response_t *r,
         if (st_parse_i64(value, &v) == 0 && v >= 0)
             r->content_length = v;
     }
+    /* Chunked wins over Content-Length when both are present. */
     header_value(head.data, head_len, "Transfer-Encoding", value, sizeof(value));
     if (strcasestr(value, "chunked") != NULL)
         r->chunked = true;
@@ -410,12 +426,14 @@ int http_read_headers(http_conn_t *c, http_response_t *r,
     return 0;
 }
 
+/* Reads body bytes, including bytes buffered with the headers. */
 int http_read_body(http_conn_t *c, void *buf, size_t len,
                    const _Atomic bool *stop)
 {
     return conn_read(c, buf, len, stop);
 }
 
+/* Reads and discards up to limit body bytes. */
 int http_discard(http_conn_t *c, size_t limit, const _Atomic bool *stop)
 {
     char buf[8192];
@@ -455,6 +473,7 @@ static int chunk_read_line(http_conn_t *c, char *line, size_t cap,
     }
 }
 
+/* Decodes a chunked response body into out. */
 static int read_chunked_body(http_conn_t *c, sbuf_t *out, size_t max_body,
                              const _Atomic bool *stop)
 {
@@ -471,6 +490,7 @@ static int read_chunked_body(http_conn_t *c, sbuf_t *out, size_t max_body,
             endp++;
         if (*endp != '\0' && *endp != ';')
             return HTTP_ERR_PROTOCOL;
+        /* A zero chunk is followed by optional trailers and a blank line. */
         if (size == 0) {
             /* Trailers end with an empty line. */
             for (;;) {
@@ -499,6 +519,7 @@ static int read_chunked_body(http_conn_t *c, sbuf_t *out, size_t max_body,
     }
 }
 
+/* Reads a fixed-length or EOF-terminated body. */
 static int read_plain_body(http_conn_t *c, sbuf_t *out, size_t max_body,
                            long long content_length, const _Atomic bool *stop)
 {
@@ -524,6 +545,7 @@ static int read_plain_body(http_conn_t *c, sbuf_t *out, size_t max_body,
     }
 }
 
+/* Shared request path for the small-body helpers. */
 static int http_request(const char *method, const char *raw_url, const char *ua,
                         const char *extra_headers, const char *body,
                         size_t body_len, const char *ca_file, int timeout_ms,
@@ -572,12 +594,14 @@ static int http_request(const char *method, const char *raw_url, const char *ua,
     }
     if (status_out != NULL)
         *status_out = resp.status;
+    /* Small-body helpers only accept 2xx. */
     if (resp.status < 200 || resp.status >= 300) {
         snprintf(err, errlen, "server answered HTTP %d", resp.status);
         http_conn_close(&conn);
         return HTTP_ERR_PROTOCOL;
     }
     if (out != NULL) {
+        /* Decode chunked bodies; otherwise trust Content-Length. */
         int brc = resp.chunked ? read_chunked_body(&conn, out, max_body, stop)
                                : read_plain_body(&conn, out, max_body,
                                                  resp.content_length, stop);
@@ -598,6 +622,7 @@ static int http_request(const char *method, const char *raw_url, const char *ua,
     return 0;
 }
 
+/* GET helper that requires a 2xx status and stores the body. */
 int http_get(const char *raw_url, const char *ua, const char *extra_headers,
              const char *ca_file, int timeout_ms, size_t max_body,
              sbuf_t *body, int *status_out, const _Atomic bool *stop,
@@ -607,6 +632,7 @@ int http_get(const char *raw_url, const char *ua, const char *extra_headers,
                         timeout_ms, max_body, body, status_out, stop, err, errlen);
 }
 
+/* POST helper with an empty body and caller headers. */
 int http_post_empty(const char *raw_url, const char *ua, const char *extra_headers,
                     const char *ca_file, int timeout_ms,
                     const _Atomic bool *stop, char *err, size_t errlen)
@@ -615,6 +641,7 @@ int http_post_empty(const char *raw_url, const char *ua, const char *extra_heade
                         timeout_ms, 4096, NULL, NULL, stop, err, errlen);
 }
 
+/* GET / and return the status without reading the body. */
 int http_probe(const url_t *u, const char *ua, int timeout_ms, const char *ca_file,
                const _Atomic bool *stop, int *status_out,
                char *err, size_t errlen)

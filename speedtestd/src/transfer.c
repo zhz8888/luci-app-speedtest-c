@@ -1,3 +1,4 @@
+/* Download/upload windows with adaptive upload concurrency. */
 #define _GNU_SOURCE
 #include "transfer.h"
 
@@ -15,6 +16,10 @@
 #include "url.h"
 #include "util.h"
 
+/*
+ * Protocol constants. The user agents and multipart boundary are the exact
+ * strings the CAICT app sends; upload sizes follow the 500 ms / 2 s rule.
+ */
 #define DOWNLOAD_UA \
     "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.4896.60 Safari/537.36"
 #define UPLOAD_UA "Dalvik/1.6.0 (Linux; U; Android 4.2.2; GT-I9505 Build/JDQ39)"
@@ -28,31 +33,37 @@
 #define STATE_INTERVAL_TICKS 5 /* 250 ms */
 #define PEAK_INTERVAL_MS 1000
 
+/*
+ * Shared measurement state. Workers only mutate the atomics; the sampler
+ * thread owns the EWMA/peak fields and is the only writer of the state file
+ * while a phase is running.
+ */
 typedef struct {
-    _Atomic uint64_t total;
-    _Atomic uint64_t confirmed;
-    _Atomic uint64_t payload_sent;
-    _Atomic uint64_t sample;
-    _Atomic int status;
-    _Atomic int active_workers;
-    _Atomic int max_workers;
-    _Atomic uint64_t request_size;
-    _Atomic bool stop;
-    _Atomic bool fatal;
-    _Atomic bool stable;
-    uint64_t max_bps;
-    double ewma_bps;
-    uint64_t started_ms;
-    int duration_ms;
-    bool upload;
-    state_t *state;
-    const char *state_path;
-    welford_t welford;
-    uint64_t adapt_confirmed;
-    uint64_t adapt_ms;
-    double best_rate;
+    _Atomic uint64_t total;        /* bytes counted for the rate */
+    _Atomic uint64_t confirmed;    /* upload payload acknowledged with 2xx */
+    _Atomic uint64_t payload_sent; /* upload payload handed to send() */
+    _Atomic uint64_t sample;       /* bytes since the last 1 s tick */
+    _Atomic int status;            /* last HTTP status observed */
+    _Atomic int active_workers;    /* upload workers currently enabled */
+    _Atomic int max_workers;       /* configured upload worker cap */
+    _Atomic uint64_t request_size; /* payload size for the next upload */
+    _Atomic bool stop;             /* phase shutdown */
+    _Atomic bool fatal;            /* 403: stop early and report rejection */
+    _Atomic bool stable;           /* sampler saw a stable window */
+    uint64_t max_bps;              /* largest 1 s window, bytes/sec */
+    double ewma_bps;               /* final EWMA, bytes/sec */
+    uint64_t started_ms;           /* monotonic phase start */
+    int duration_ms;               /* configured window */
+    bool upload;                   /* direction selector */
+    state_t *state;                /* live status object */
+    const char *state_path;        /* state file path */
+    welford_t welford;             /* 5 s moving window */
+    uint64_t adapt_confirmed;      /* confirmed bytes at the last adapt tick */
+    uint64_t adapt_ms;             /* last adapt tick */
+    double best_rate;              /* best confirmed rate seen */
 } transfer_t;
 
+/* Per-worker context; all workers share the phase deadline. */
 typedef struct {
     transfer_t *t;
     const transfer_cfg_t *cfg;
@@ -60,6 +71,7 @@ typedef struct {
     uint64_t deadline_ms;
 } worker_arg_t;
 
+/* Returns the configured worker count or the CPU cap. */
 int transfer_worker_limit(int configured)
 {
     if (configured > 0)
@@ -72,6 +84,7 @@ int transfer_worker_limit(int configured)
     return (int)cpus;
 }
 
+/* Builds the node URL used for connections. */
 static void make_node_url(const node_t *node, url_t *u)
 {
     memset(u, 0, sizeof(*u));
@@ -81,6 +94,7 @@ static void make_node_url(const node_t *node, url_t *u)
     snprintf(u->path, sizeof(u->path), "/");
 }
 
+/* Formats the Host header, bracketing IPv6 literals. */
 static void make_host_header(const node_t *node, char *out, size_t outlen)
 {
     bool v6 = strchr(node->host_ip, ':') != NULL;
@@ -88,9 +102,11 @@ static void make_host_header(const node_t *node, char *out, size_t outlen)
              v6 ? "]" : "", node->port);
 }
 
+/* Grows or shrinks the next upload payload by request time. */
 static void observe_upload_request(transfer_t *t, uint64_t size, uint64_t took_ms)
 {
     if (took_ms < 500) {
+        /* Fast request: grow the next payload for all workers via CAS. */
         uint64_t cur = atomic_load_explicit(&t->request_size, memory_order_relaxed);
         uint64_t next = size * 2;
         if (next > UPLOAD_MAX)
@@ -101,6 +117,7 @@ static void observe_upload_request(transfer_t *t, uint64_t size, uint64_t took_m
                                                     memory_order_relaxed);
         }
     } else if (took_ms > 2000) {
+        /* Slow request: shrink only, never below 4 KiB. */
         uint64_t next = size / 2;
         if (next < UPLOAD_MIN)
             next = UPLOAD_MIN;
@@ -116,6 +133,7 @@ static void observe_upload_request(transfer_t *t, uint64_t size, uint64_t took_m
     }
 }
 
+/* Adjusts the active upload workers from the confirmed rate. */
 static void adapt_upload_workers(transfer_t *t, uint64_t now)
 {
     if (now - t->adapt_ms < 1000)
@@ -137,6 +155,7 @@ static void adapt_upload_workers(transfer_t *t, uint64_t now)
     uint64_t backlog = sent > confirmed ? sent - confirmed : 0;
 
     if (t->best_rate == 0.0 || rate > t->best_rate * 1.05) {
+        /* Throughput improved: add one worker until the cap. */
         t->best_rate = rate;
         if (active < max) {
             active++;
@@ -148,6 +167,7 @@ static void adapt_upload_workers(transfer_t *t, uint64_t now)
     }
     if (active > 1 && (rate < t->best_rate * 0.85 ||
                        backlog > (uint64_t)active * 2 * 1024 * 1024)) {
+        /* Rate dropped or the transport is backlogged: reduce the pool. */
         double factor = 1.0;
         if (t->best_rate > 0 && rate < t->best_rate * 0.85)
             factor = st_min(factor, rate / t->best_rate);
@@ -171,6 +191,7 @@ static void adapt_upload_workers(transfer_t *t, uint64_t now)
     }
 }
 
+/* Samples rates, writes state and computes the EWMA. */
 static void *sampler_worker(void *arg)
 {
     transfer_t *t = arg;
@@ -201,6 +222,7 @@ static void *sampler_worker(void *arg)
         double instant = (double)(total - prev_total) / dt_s;
         double global = elapsed_s > 0 ? (double)total / elapsed_s : 0.0;
         double value = t->upload ? global : instant;
+        /* Feed the 5 s window; a stable result ends the phase early. */
         bool stable = welford_update(&t->welford, global, value);
         t->ewma_bps = welford_ewma(&t->welford);
         if (t->state != NULL) {
@@ -214,12 +236,14 @@ static void *sampler_worker(void *arg)
         if (stable)
             atomic_store_explicit(&t->stable, true, memory_order_relaxed);
 
+        /* Publish live progress every 250 ms. */
         if (++ticks % STATE_INTERVAL_TICKS == 0 && t->state != NULL &&
             t->state_path != NULL) {
             char err[128];
             if (!state_write(t->state_path, t->state, err, sizeof(err)))
                 log_debug("state write failed: %s", err);
         }
+        /* Track the largest 1 s byte delta for the result. */
         if (now - peak_ms >= PEAK_INTERVAL_MS) {
             double pdt = (double)(now - peak_ms) / 1000.0;
             double bps = (double)(total - peak_total) / pdt;
@@ -240,6 +264,7 @@ static void *sampler_worker(void *arg)
     return NULL;
 }
 
+/* Loops GET requests and counts body bytes until the window ends. */
 static void *download_worker(void *arg)
 {
     worker_arg_t *w = arg;
@@ -311,6 +336,7 @@ static void *download_worker(void *arg)
     return NULL;
 }
 
+/* Returns the 12-digit random upload filename suffix. */
 static uint64_t random_filename_suffix(void)
 {
     uint8_t b[6];
@@ -321,6 +347,7 @@ static uint64_t random_filename_suffix(void)
     return v % 1000000000000ull;
 }
 
+/* Sends multipart uploads and counts confirmed payload bytes. */
 static void *upload_worker(void *arg)
 {
     worker_arg_t *w = arg;
@@ -332,6 +359,7 @@ static void *upload_worker(void *arg)
     url_t u;
     make_node_url(node, &u);
 
+    /* Multipart framing matches the app's hardcoded boundary and field name. */
     char prefix[320];
     snprintf(prefix, sizeof(prefix),
              "--" UPLOAD_BOUNDARY "\r\n"
@@ -422,6 +450,7 @@ static void *upload_worker(void *arg)
             continue;
         }
         atomic_store_explicit(&t->status, resp.status, memory_order_relaxed);
+        /* Only a 2xx response confirms this request's payload. */
         if (resp.status >= 200 && resp.status < 300) {
             atomic_fetch_add_explicit(&t->confirmed, size, memory_order_relaxed);
             observe_upload_request(t, size, mono_ms() - started);
@@ -436,6 +465,7 @@ static void *upload_worker(void *arg)
     return NULL;
 }
 
+/* Initializes atomics, the sampler window and live state. */
 static void transfer_init(transfer_t *t, const transfer_cfg_t *cfg, bool upload)
 {
     memset(t, 0, sizeof(*t));
@@ -463,11 +493,13 @@ static void transfer_init(transfer_t *t, const transfer_cfg_t *cfg, bool upload)
     }
 }
 
+/* Releases the sampler allocation. */
 static void transfer_destroy(transfer_t *t)
 {
     welford_free(&t->welford);
 }
 
+/* Starts workers and the sampler, waits for the window and maps the result. */
 static int run_transfer(const transfer_cfg_t *cfg, transfer_result_t *res,
                         bool upload)
 {
@@ -510,6 +542,7 @@ static int run_transfer(const transfer_cfg_t *cfg, transfer_result_t *res,
         snprintf(res->error, sizeof(res->error), "cannot start measurement threads");
         res->error_kind = TRANSFER_NETWORK;
     } else {
+        /* Wait for the window, an early 403, a stable sampler or cancellation. */
         while (mono_ms() < deadline) {
             if (stop_requested(cfg->external_stop) ||
                 atomic_load_explicit(&t.fatal, memory_order_relaxed) ||
@@ -533,6 +566,7 @@ static int run_transfer(const transfer_cfg_t *cfg, transfer_result_t *res,
     res->max_bps = (double)t.max_bps;
     res->status_code = atomic_load_explicit(&t.status, memory_order_relaxed);
 
+    /* Map the transport outcome to the error kind main reports. */
     if (stop_requested(cfg->external_stop)) {
         res->error_kind = TRANSFER_CANCELED;
         snprintf(res->error, sizeof(res->error), "cancelled");
@@ -570,11 +604,13 @@ static int run_transfer(const transfer_cfg_t *cfg, transfer_result_t *res,
     return res->error_kind == TRANSFER_OK ? 0 : -1;
 }
 
+/* Runs one download measurement window. */
 int transfer_download(const transfer_cfg_t *cfg, transfer_result_t *res)
 {
     return run_transfer(cfg, res, false);
 }
 
+/* Runs one upload measurement window. */
 int transfer_upload(const transfer_cfg_t *cfg, transfer_result_t *res)
 {
     return run_transfer(cfg, res, true);

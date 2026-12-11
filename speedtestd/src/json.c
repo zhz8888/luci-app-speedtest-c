@@ -1,3 +1,4 @@
+/* Bounded JSON parser and JSON string escaper. */
 #include "json.h"
 
 #include <math.h>
@@ -5,8 +6,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Bounds recursion so hostile input cannot exhaust the stack. */
 #define JSON_MAX_DEPTH 64
 
+/*
+ * DOM node. Strings and numbers share `text`; numbers keep their literal
+ * spelling so integer fields (ports, ids) do not lose precision.
+ */
 struct json_value {
     json_type_t type;
     union {
@@ -26,6 +32,10 @@ struct json_value {
     } u;
 };
 
+/*
+ * Cursor over one input buffer. `depth` bounds recursion; `failed` turns all
+ * subsequent parse attempts into NULL without unwinding error codes.
+ */
 typedef struct {
     const char *s;
     size_t len;
@@ -34,6 +44,7 @@ typedef struct {
     bool failed;
 } json_parser;
 
+/* Skips JSON whitespace (space, tab, CR, LF). */
 static void json_skip_ws(json_parser *p)
 {
     while (p->pos < p->len) {
@@ -45,6 +56,7 @@ static void json_skip_ws(json_parser *p)
     }
 }
 
+/* Allocates a zeroed value of the requested type. */
 static json_value *json_new(json_type_t type)
 {
     json_value *v = calloc(1, sizeof(*v));
@@ -53,6 +65,7 @@ static json_value *json_new(json_type_t type)
     return v;
 }
 
+/* Encodes one Unicode code point as UTF-8 into the buffer. */
 static bool utf8_append(sbuf_t *b, uint32_t cp)
 {
     char buf[4];
@@ -81,6 +94,7 @@ static bool utf8_append(sbuf_t *b, uint32_t cp)
     return sbuf_append(b, buf, n);
 }
 
+/* Converts one hexadecimal digit, or returns -1. */
 static int hex_val(char c)
 {
     if (c >= '0' && c <= '9')
@@ -92,6 +106,7 @@ static int hex_val(char c)
     return -1;
 }
 
+/* Parses a quoted string, decoding escapes and surrogate pairs. */
 static char *json_parse_string_raw(json_parser *p)
 {
     /* p->s[p->pos] == '"' */
@@ -148,6 +163,7 @@ static char *json_parse_string_raw(json_parser *p)
             if (p->failed)
                 break;
             if (cp >= 0xd800 && cp <= 0xdbff) {
+                /* Combine a UTF-16 surrogate pair before encoding UTF-8. */
                 if (p->pos + 6 <= p->len && p->s[p->pos] == '\\' &&
                     p->s[p->pos + 1] == 'u') {
                     uint32_t lo = 0;
@@ -187,6 +203,7 @@ static char *json_parse_string_raw(json_parser *p)
 
 static json_value *json_parse_value(json_parser *p);
 
+/* Parses an array into a growing value vector. */
 static json_value *json_parse_array(json_parser *p)
 {
     json_value *v = json_new(JSON_ARRAY);
@@ -237,6 +254,7 @@ static json_value *json_parse_array(json_parser *p)
     }
 }
 
+/* Parses an object into parallel key/value vectors. */
 static json_value *json_parse_object(json_parser *p)
 {
     json_value *v = json_new(JSON_OBJECT);
@@ -318,6 +336,7 @@ static json_value *json_parse_object(json_parser *p)
     }
 }
 
+/* Parses a number and keeps its original literal text. */
 static json_value *json_parse_number(json_parser *p)
 {
     size_t start = p->pos;
@@ -372,6 +391,7 @@ static json_value *json_parse_number(json_parser *p)
     return v;
 }
 
+/* Matches true, false or null at the cursor. */
 static bool match_literal(json_parser *p, const char *lit)
 {
     size_t n = strlen(lit);
@@ -381,8 +401,10 @@ static bool match_literal(json_parser *p, const char *lit)
     return true;
 }
 
+/* Dispatches on the next token and enforces the depth limit. */
 static json_value *json_parse_value(json_parser *p)
 {
+    /* Bound recursion so hostile input cannot exhaust the stack. */
     if (++p->depth > JSON_MAX_DEPTH) {
         p->failed = true;
         return NULL;
@@ -446,6 +468,7 @@ static json_value *json_parse_value(json_parser *p)
     return v;
 }
 
+/* Parses exactly one document with no trailing data. */
 json_value *json_parse(const char *text, size_t len)
 {
     if (text == NULL)
@@ -464,6 +487,7 @@ json_value *json_parse(const char *text, size_t len)
     return v;
 }
 
+/* Recursively frees a value tree. */
 void json_free(json_value *v)
 {
     if (v == NULL)
@@ -492,26 +516,31 @@ void json_free(json_value *v)
     free(v);
 }
 
+/* Returns the node type, JSON_NULL for a NULL pointer. */
 json_type_t json_type_of(const json_value *v)
 {
     return v != NULL ? v->type : JSON_NULL;
 }
 
+/* Returns the string payload, or NULL for another type. */
 const char *json_string(const json_value *v)
 {
     return v != NULL && v->type == JSON_STRING ? v->u.text : NULL;
 }
 
+/* Returns the number literal, or NULL for another type. */
 const char *json_number(const json_value *v)
 {
     return v != NULL && v->type == JSON_NUMBER ? v->u.text : NULL;
 }
 
+/* Returns the array length, or 0 for another type. */
 size_t json_array_len(const json_value *v)
 {
     return v != NULL && v->type == JSON_ARRAY ? v->u.array.len : 0;
 }
 
+/* Returns an array element, or NULL when out of range. */
 const json_value *json_array_get(const json_value *v, size_t index)
 {
     if (v == NULL || v->type != JSON_ARRAY || index >= v->u.array.len)
@@ -519,6 +548,7 @@ const json_value *json_array_get(const json_value *v, size_t index)
     return v->u.array.items[index];
 }
 
+/* Linear key lookup; returns NULL when the key is absent. */
 const json_value *json_object_get(const json_value *v, const char *key)
 {
     if (v == NULL || v->type != JSON_OBJECT || key == NULL)
@@ -530,12 +560,14 @@ const json_value *json_object_get(const json_value *v, const char *key)
     return NULL;
 }
 
+/* Copies a scalar object field as text. */
 bool json_field_text(const json_value *v, const char *key, char *out, size_t outlen)
 {
     const json_value *field = json_object_get(v, key);
     if (field == NULL || outlen == 0)
         return false;
     const char *text = NULL;
+    /* Numbers are copied as their literal; bools become true/false. */
     switch (field->type) {
     case JSON_STRING:
     case JSON_NUMBER:
@@ -552,6 +584,7 @@ bool json_field_text(const json_value *v, const char *key, char *out, size_t out
     return true;
 }
 
+/* Appends a quoted, escaped JSON string. */
 bool json_escape_append(sbuf_t *b, const char *s)
 {
     if (!sbuf_append_char(b, '"'))
@@ -568,6 +601,7 @@ bool json_escape_append(sbuf_t *b, const char *s)
             case '\t': if (!sbuf_append_str(b, "\\t")) return false; break;
             default:
                 if (*p < 0x20) {
+                    /* Escape control characters as \u00XX. */
                     if (!sbuf_appendf(b, "\\u%04x", *p))
                         return false;
                 } else if (!sbuf_append_char(b, (char)*p)) {

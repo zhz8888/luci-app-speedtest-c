@@ -12,20 +12,25 @@ import tempfile
 import time
 import urllib.request
 
+# Repository root and the mock server script used by each scenario.
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MOCK = os.path.join(ROOT, "tests", "mock_node.py")
+# Set by --verbose; adds --verbose to every daemon command.
 VERBOSE = False
 
 
+# Raised when an integration assertion fails.
 class Failure(Exception):
     pass
 
 
+# Raises Failure when the condition is false.
 def check(condition, message):
     if not condition:
         raise Failure(message)
 
 
+# Starts mock_node.py and waits for its port file.
 def start_mock(extra=()):
     work = tempfile.mkdtemp(prefix="speedtest-mock-")
     port_file = os.path.join(work, "port")
@@ -47,6 +52,7 @@ def start_mock(extra=()):
     raise Failure("mock did not report a port")
 
 
+# Terminates the mock and removes its temp directory.
 def stop_mock(proc, work):
     if proc is not None and proc.poll() is None:
         proc.terminate()
@@ -58,6 +64,7 @@ def stop_mock(proc, work):
         shutil.rmtree(work, ignore_errors=True)
 
 
+# Fetches the /mock/stats counters.
 def stats(port):
     with urllib.request.urlopen(
         f"http://127.0.0.1:{port}/mock/stats", timeout=5
@@ -65,6 +72,7 @@ def stats(port):
         return json.loads(response.read().decode())
 
 
+# Loads the daemon state JSON, or None while absent.
 def read_state(path):
     try:
         with open(path, "r", encoding="utf-8") as handle:
@@ -73,6 +81,7 @@ def read_state(path):
         return None
 
 
+# Polls the state file until the predicate matches.
 def wait_state(path, predicate, timeout, description):
     deadline = time.time() + timeout
     last = None
@@ -84,6 +93,7 @@ def wait_state(path, predicate, timeout, description):
     raise Failure(f"timeout waiting for {description}; last state: {last}")
 
 
+# Returns the last bytes of the run log for failure messages.
 def log_tail(path, limit=2000):
     try:
         with open(path, "rb") as handle:
@@ -92,10 +102,12 @@ def log_tail(path, limit=2000):
         return "(no log)"
 
 
+# Returns --verbose when the runner was started verbose.
 def verbose_flag():
     return ["--verbose"] if VERBOSE else []
 
 
+# Builds the shared daemon command line.
 def base_command(binary, port, work, state=None, log=None):
     return [
         binary,
@@ -109,6 +121,7 @@ def base_command(binary, port, work, state=None, log=None):
     ]
 
 
+# Runs one short daemon invocation and returns its result/state/log.
 def run_binary(binary, port, work, extra=(), timeout=60):
     state = os.path.join(work, "state.json")
     log = os.path.join(work, "run.log")
@@ -118,6 +131,7 @@ def run_binary(binary, port, work, extra=(), timeout=60):
     return result, state, log
 
 
+# Checks a full run: DONE, nonzero rates, two released sessions.
 def test_complete(binary):
     mock, port, work = start_mock()
     try:
@@ -152,6 +166,7 @@ def test_complete(binary):
         stop_mock(mock, work)
 
 
+# Checks chunked control-plane responses end to end.
 def test_chunked_control(binary):
     mock, port, work = start_mock(["--chunked-control"])
     try:
@@ -167,6 +182,7 @@ def test_chunked_control(binary):
         stop_mock(mock, work)
 
 
+# Checks a custom node without the control plane.
 def test_custom_url(binary):
     mock, port, work = start_mock()
     try:
@@ -194,6 +210,7 @@ def test_custom_url(binary):
         stop_mock(mock, work)
 
 
+# Checks SIGTERM stops the run and releases the session.
 def test_cancel(binary):
     mock, port, work = start_mock()
     proc = None
@@ -220,6 +237,7 @@ def test_cancel(binary):
         stop_mock(mock, work)
 
 
+# Checks a second instance is rejected with exit code 3.
 def test_busy(binary):
     mock, port, work = start_mock()
     first = None
@@ -246,6 +264,7 @@ def test_busy(binary):
         stop_mock(mock, work)
 
 
+# Checks a rejected dovalid surfaces as FAILED with the phase.
 def test_reject(binary):
     mock, port, work = start_mock(["--reject"])
     try:
@@ -263,6 +282,7 @@ def test_reject(binary):
         stop_mock(mock, work)
 
 
+# Runs the integration suite and returns non-zero on failures.
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", default=os.path.join(ROOT, "build", "speedtestd"))

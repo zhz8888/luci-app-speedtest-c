@@ -1,13 +1,21 @@
 #!/usr/bin/ucode
 'use strict';
 
+/*
+ * rpcd ucode plugin for the CAICT speed test. It is the ubus gateway used by
+ * the LuCI view: reads /tmp/speedtest/state.json, starts/stops the procd
+ * instance and persists the backend in UCI.
+ */
+
 const fs = require('fs');
 const uci = require('uci');
 
+/* Paths shared with the C daemon and the procd init script. */
 const STATE_PATH = '/tmp/speedtest/state.json';
 const PROG = '/usr/bin/speedtestd';
 const INIT = '/etc/init.d/speedtest';
 
+/* Phases that mean a test is in progress. */
 const BUSY = {
 	CONNECTING: true,
 	PING: true,
@@ -15,10 +23,12 @@ const BUSY = {
 	UPLOAD: true
 };
 
+/* Backends accepted by this version. */
 const BACKENDS = {
 	global: true
 };
 
+/* Returns true when the speedtestd binary is installed. */
 function installed() {
 	try {
 		return fs.stat(PROG) != null;
@@ -27,6 +37,7 @@ function installed() {
 	}
 }
 
+/* Reads and parses the state file; NULL when missing or malformed. */
 function read_state() {
 	let raw = null;
 	try {
@@ -44,6 +55,7 @@ function read_state() {
 	}
 }
 
+/* Writes the state atomically, falling back to a direct write. */
 function write_state(st) {
 	let text = sprintf('%J\n', st);
 	let tmp = STATE_PATH + '.tmp';
@@ -55,6 +67,7 @@ function write_state(st) {
 	}
 }
 
+/* Checks /proc/<pid>/comm so a recycled PID is not mistaken for the daemon. */
 function pid_alive(pid) {
 	if (!pid)
 		return false;
@@ -66,6 +79,7 @@ function pid_alive(pid) {
 	}
 }
 
+/* Reads one UCI option, returning NULL on errors. */
 function uci_get(section, option) {
 	try {
 		let ctx = uci.cursor();
@@ -75,6 +89,7 @@ function uci_get(section, option) {
 	}
 }
 
+/* Persists the backend in /etc/config/speedtest. */
 function set_backend(id) {
 	try {
 		let ctx = uci.cursor();
@@ -86,6 +101,7 @@ function set_backend(id) {
 	}
 }
 
+/* Runs an init command and drains its output. */
 function run(command) {
 	let handle = fs.popen(command + ' 2>&1', 'r');
 	if (!handle)
@@ -95,12 +111,14 @@ function run(command) {
 	return 0;
 }
 
+/* Returns req.args for both rpcd call shapes. */
 function method_args(req) {
 	if (type(req) == 'object' && type(req.args) == 'object')
 		return req.args;
 	return {};
 }
 
+/* Builds the status object and repairs a dead running phase. */
 function status() {
 	let st = read_state();
 	if (!st) {
@@ -126,6 +144,7 @@ function status() {
 		};
 	}
 
+	/* A killed daemon leaves a running phase behind; repair it on read. */
 	if (BUSY[st.phase] && !pid_alive(st.pid)) {
 		let phase = st.phase;
 		st.phase = 'FAILED';
@@ -143,6 +162,7 @@ function status() {
 	return st;
 }
 
+/* Validates the backend, clears the old state and starts procd. */
 function start(req) {
 	let args = method_args(req);
 	let backend = args.backend ?? 'global';
@@ -156,16 +176,19 @@ function start(req) {
 	if (!set_backend(backend))
 		return { ok: false, error: 'cannot save the backend' };
 
+	/* Clear the previous result so the UI shows CONNECTING, not stale DONE. */
 	try { fs.unlink(STATE_PATH); } catch (e) {}
 	run(INIT + ' start');
 	return { ok: true, backend: backend };
 }
 
+/* Stops the procd instance; idempotent. */
 function stop(req) {
 	run(INIT + ' stop');
 	return { ok: true };
 }
 
+/* Switches the backend while no test is running. */
 function backend(req) {
 	let args = method_args(req);
 	let id = args.backend;
@@ -179,6 +202,7 @@ function backend(req) {
 	return { ok: true, backend: id };
 }
 
+/* rpcd ucode plugin export: object -> method -> { args, call }. */
 return {
 	speedtest: {
 		status: {
