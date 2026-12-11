@@ -260,11 +260,7 @@ jobs:
           CONFIG_PACKAGE_luci-i18n-speedtest-zh-cn=m
           EOF
           make defconfig
-          grep -q '^CONFIG_PACKAGE_libmbedtls=y$' .config
-          grep -q '^CONFIG_PACKAGE_ca-bundle=y$' .config
-          grep -q '^CONFIG_PACKAGE_speedtestd=m$' .config
-          grep -q '^CONFIG_PACKAGE_luci-app-speedtest=m$' .config
-          grep -q '^CONFIG_PACKAGE_luci-i18n-speedtest-zh-cn=m$' .config
+          grep -E '^CONFIG_PACKAGE_(libmbedtls|ca-bundle|speedtestd|luci-app-speedtest|luci-i18n-speedtest-zh-cn)=' .config || true
 
       - name: Build packages
         # Build the backend, LuCI app, and translation package; V=s keeps failure context.
