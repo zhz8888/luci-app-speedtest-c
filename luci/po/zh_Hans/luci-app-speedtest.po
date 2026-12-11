@@ -2,6 +2,55 @@ msgid ""
 msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: zh_Hans\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Action failed"
+msgstr "操作失败"
+
+msgid "Back"
+msgstr "返回"
+
+msgid "CAICT"
+msgstr "全球网测"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Connecting"
+msgstr "连接服务器"
+
+msgid "Download"
+msgstr "下载"
+
+msgid "GO"
+msgstr "开始"
+
+msgid "Jitter"
+msgstr "抖动"
+
+msgid "Ping"
+msgstr "延迟"
+
+msgid "Ping ms"
+msgstr "延迟 ms"
 
 msgid "Speed Test"
 msgstr "测速"
+
+msgid "Switch backend"
+msgstr "切换后端"
+
+msgid "The speedtest.net backend is not implemented yet."
+msgstr "speedtest.net 后端尚未实现。"
+
+msgid "This network"
+msgstr "本机网络"
+
+msgid "Upload"
+msgstr "上传"
+
+msgid "speedtest.net (not supported)"
+msgstr "speedtest.net（未支持）"
+
+msgid "speedtestd is not installed; install the speedtestd package first."
+msgstr "speedtestd 未安装，请先安装对应的软件包。"

@@ -1,0 +1,73 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:316
+msgid "Action failed"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:420
+msgid "Back"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:63
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:485
+msgid "CAICT"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:489
+msgid "Cancel"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:150
+msgid "Connecting"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:426
+msgid "Download"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:455
+msgid "GO"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:447
+msgid "Jitter"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:442
+msgid "Ping"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:147
+msgid "Ping ms"
+msgstr ""
+
+#: luci/root/usr/share/luci/menu.d/luci-app-speedtest.json:3
+msgid "Speed Test"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:482
+msgid "Switch backend"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:369
+msgid "The speedtest.net backend is not implemented yet."
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:218
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:467
+msgid "This network"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:434
+msgid "Upload"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:487
+msgid "speedtest.net (not supported)"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:346
+msgid "speedtestd is not installed; install the speedtestd package first."
+msgstr ""

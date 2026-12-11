@@ -29,14 +29,6 @@ const BUSY = { CONNECTING: true, PING: true, DOWNLOAD: true, UPLOAD: true };
 const RUNNING = { CONNECTING: true, PING: true, DOWNLOAD: true, UPLOAD: true };
 const METERED = { DOWNLOAD: true, UPLOAD: true };
 
-/* Resolved once per render; LuCI reloads the module when the language changes. */
-const ZH = (L.env.lang || '').toLowerCase().indexOf('zh') === 0;
-
-/* Returns the Chinese or English string for the current LuCI language. */
-function t(zh, en) {
-	return ZH ? zh : en;
-}
-
 /* Latest speedtest.status response, merged into the view state. */
 let state = {
 	phase: 'IDLE', backend: 'global', installed: false,
@@ -68,7 +60,7 @@ function fmt(value, digits) {
 
 /* Maps a backend id to its display label. */
 function backendLabel(id) {
-	return id === 'global' ? t('全球网测', 'CAICT') : (id || '—');
+	return id === 'global' ? _('CAICT') : (id || '—');
 }
 
 /* Converts a gauge angle and radius to SVG coordinates. */
@@ -152,10 +144,10 @@ function paintReadout() {
 	}
 	else if (state.phase === 'PING') {
 		value = state.ping_ms > 0 ? String(Math.round(state.ping_ms)) : '···';
-		unit = t('延迟 ms', 'Ping ms');
+		unit = _('Ping ms');
 	}
 	else if (state.phase === 'CONNECTING') {
-		unit = t('连接服务器', 'Connecting');
+		unit = _('Connecting');
 	}
 	let valueEl = q('#st-readout-value');
 	let unitEl = q('#st-readout-unit');
@@ -223,7 +215,7 @@ function paint() {
 	if (upload) upload.textContent = fmt(state.upload_mbps, 1);
 	if (ping) ping.textContent = fmt(state.ping_ms, 0);
 	if (jitter) jitter.textContent = fmt(state.jitter_ms, 0);
-	if (isp) isp.textContent = state.isp || t('本机网络', 'This network');
+	if (isp) isp.textContent = state.isp || _('This network');
 	if (ip) ip.textContent = state.ip || '—';
 	if (sponsor) sponsor.textContent = state.sponsor || backendLabel(state.backend);
 	if (server) server.textContent = state.server || '—';
@@ -321,7 +313,7 @@ function act(fn, args) {
 	paint();
 	return Promise.resolve(fn.apply(null, args || [])).then(function(result) {
 		if (result && result.ok === false)
-			throw new Error(result.error || t('操作失败', 'Action failed'));
+			throw new Error(result.error || _('Action failed'));
 		return pollNow();
 	}).catch(function(err) {
 		ui.addNotification(null, E('p', {}, err.message || String(err)), 'error');
@@ -351,8 +343,7 @@ function begin() {
 		return;
 	if (!state.installed) {
 		ui.addNotification(null,
-			E('p', {}, t('speedtestd 未安装，请先安装对应的软件包。',
-				'speedtestd is not installed; install the speedtestd package first.')),
+			E('p', {}, _('speedtestd is not installed; install the speedtestd package first.')),
 			'error');
 		return;
 	}
@@ -375,7 +366,7 @@ function chooseBackend(id) {
 	/* Only the CAICT backend exists in this version. */
 	if (id !== 'global') {
 		ui.addNotification(null,
-			E('p', {}, t('speedtest.net 后端尚未实现。', 'The speedtest.net backend is not implemented yet.')),
+			E('p', {}, _('The speedtest.net backend is not implemented yet.')),
 			'warning');
 		return;
 	}
@@ -426,13 +417,13 @@ function injectCss() {
 /* Builds the full-screen DOM and the static SVG. */
 function build() {
 	let root = E('div', { 'class': 'speedtest-app', 'data-phase': 'IDLE' }, [
-		E('button', { 'class': 'st-exit', 'type': 'button', 'title': t('返回', 'Back'), 'click': goBack }, '×'),
+		E('button', { 'class': 'st-exit', 'type': 'button', 'title': _('Back'), 'click': goBack }, '×'),
 		E('main', { 'class': 'st-screen' }, [
 			E('section', { 'class': 'st-headlines' }, [
 				E('div', { 'class': 'st-headline' }, [
 					E('div', { 'class': 'st-headline-label' }, [
 						E('span', { 'class': 'st-arrow' }, '↓'),
-						E('span', {}, t('下载', 'Download')),
+						E('span', {}, _('Download')),
 						E('span', { 'class': 'st-unit' }, 'Mbps')
 					]),
 					E('output', { 'class': 'st-headline-value', 'id': 'st-download' }, '—')
@@ -440,7 +431,7 @@ function build() {
 				E('div', { 'class': 'st-headline' }, [
 					E('div', { 'class': 'st-headline-label' }, [
 						E('span', { 'class': 'st-arrow up' }, '↑'),
-						E('span', {}, t('上传', 'Upload')),
+						E('span', {}, _('Upload')),
 						E('span', { 'class': 'st-unit' }, 'Mbps')
 					]),
 					E('output', { 'class': 'st-headline-value', 'id': 'st-upload' }, '—')
@@ -448,12 +439,12 @@ function build() {
 			]),
 			E('section', { 'class': 'st-stats' }, [
 				E('div', { 'class': 'st-stat' }, [
-					E('span', { 'class': 'st-stat-label' }, t('延迟', 'Ping')),
+					E('span', { 'class': 'st-stat-label' }, _('Ping')),
 					E('output', { 'class': 'st-stat-value', 'id': 'st-ping' }, '—'),
 					E('span', { 'class': 'st-stat-unit' }, 'ms')
 				]),
 				E('div', { 'class': 'st-stat' }, [
-					E('span', { 'class': 'st-stat-label' }, t('抖动', 'Jitter')),
+					E('span', { 'class': 'st-stat-label' }, _('Jitter')),
 					E('output', { 'class': 'st-stat-value', 'id': 'st-jitter' }, '—'),
 					E('span', { 'class': 'st-stat-unit' }, 'ms')
 				])
@@ -461,7 +452,7 @@ function build() {
 			E('section', { 'class': 'st-dial' }, [
 				E('div', { 'class': 'st-gauge-wrap', 'id': 'st-gauge-wrap' }),
 				E('button', { 'class': 'st-go', 'id': 'st-go', 'type': 'button', 'click': begin },
-					t('开始', 'GO')),
+					_('GO')),
 				E('div', { 'class': 'st-readout', 'id': 'st-readout', 'hidden': true }, [
 					E('output', { 'class': 'st-readout-value', 'id': 'st-readout-value' }, '···'),
 					E('span', { 'class': 'st-readout-unit', 'id': 'st-readout-unit' }, '')
@@ -473,7 +464,7 @@ function build() {
 			E('section', { 'class': 'st-where' }, [
 				E('div', { 'class': 'st-info' }, [
 					E('span', { 'class': 'st-info-text' }, [
-						E('span', { 'class': 'st-info-top', 'id': 'st-isp' }, t('本机网络', 'This network')),
+						E('span', { 'class': 'st-info-top', 'id': 'st-isp' }, _('This network')),
 						E('span', { 'class': 'st-info-bottom', 'id': 'st-ip' }, '—')
 					])
 				]),
@@ -488,14 +479,14 @@ function build() {
 		]),
 		E('div', { 'class': 'st-scrim', 'id': 'st-backend-modal', 'hidden': true }, [
 			E('section', { 'class': 'st-sheet', 'role': 'dialog', 'aria-modal': 'true' }, [
-				E('strong', {}, t('切换后端', 'Switch backend')),
+				E('strong', {}, _('Switch backend')),
 				E('div', { 'class': 'st-sheet-actions' }, [
 					E('button', { 'class': 'st-sheet-button current', 'id': 'st-backend-global', 'type': 'button', 'click': function() { chooseBackend('global'); } },
-						t('全球网测', 'CAICT')),
+						_('CAICT')),
 					E('button', { 'class': 'st-sheet-button', 'type': 'button', 'disabled': true },
-						'speedtest.net' + t('（未支持）', ' (not supported)')),
+						_('speedtest.net (not supported)')),
 					E('button', { 'class': 'st-sheet-button ghost', 'type': 'button', 'click': closeDialog },
-						t('取消', 'Cancel'))
+						_('Cancel'))
 				])
 			])
 		])

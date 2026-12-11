@@ -2,7 +2,7 @@
 
 /* Minimal LuCI environment used to render the view in a normal browser. */
 
-/* Minimal LuCI globals: resource URLs and language selection. */
+/* Minimal LuCI globals: resource URLs and the translation fallback. */
 const L = {
 	env: { lang: 'zh_cn' },
 	resource: function(path) {
@@ -10,6 +10,11 @@ const L = {
 	},
 	url: function(path) { return '/' + path; }
 };
+
+/* LuCI loads the active language catalog into window.TR; the harness has none. */
+function _(text) {
+	return text;
+}
 
 /* Minimal LuCI E(): elements, attributes and event handlers. */
 function E(tag, attrs, children) {
