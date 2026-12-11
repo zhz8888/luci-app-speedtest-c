@@ -7,6 +7,7 @@
 #include <netdb.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,10 +78,117 @@ static int set_nonblocking(int fd)
     return fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
-/* Connects one resolved address with a poll-based timeout. */
-static int tcp_connect_addr(const struct addrinfo *ai, int timeout_ms,
+typedef struct {
+    char *host;
+    char *port;
+    struct addrinfo *res;
+    int gai;
+    pthread_mutex_t lock;
+    bool done;
+    bool abandoned;
+} dns_request_t;
+
+static void *dns_worker(void *arg)
+{
+    dns_request_t *req = arg;
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *res = NULL;
+    int gai = getaddrinfo(req->host, req->port, &hints, &res);
+
+    pthread_mutex_lock(&req->lock);
+    bool abandoned = req->abandoned;
+    if (!abandoned) {
+        req->res = res;
+        req->gai = gai;
+        req->done = true;
+    }
+    pthread_mutex_unlock(&req->lock);
+    free(req->host);
+    free(req->port);
+    if (abandoned) {
+        freeaddrinfo(res);
+        free(req);
+    }
+    return NULL;
+}
+
+static int abandon_dns(dns_request_t *req, pthread_t thread, int error)
+{
+    pthread_mutex_lock(&req->lock);
+    if (req->done) {
+        pthread_mutex_unlock(&req->lock);
+        pthread_join(thread, NULL);
+        freeaddrinfo(req->res);
+        pthread_mutex_destroy(&req->lock);
+        free(req);
+        return error;
+    }
+    req->abandoned = true;
+    pthread_mutex_unlock(&req->lock);
+    pthread_detach(thread);
+    return error;
+}
+
+static int resolve_addresses(const char *host, const char *port, uint64_t deadline,
+                             const _Atomic bool *stop, struct addrinfo **res,
+                             int *gai_out)
+{
+    if (stop_requested(stop))
+        return HTTP_ERR_CANCELED;
+    if (mono_ms() >= deadline)
+        return HTTP_ERR_TIMEOUT;
+
+    dns_request_t *req = calloc(1, sizeof(*req));
+    if (req == NULL)
+        return HTTP_ERR_IO;
+    req->host = st_strdup(host);
+    req->port = st_strdup(port);
+    if (req->host == NULL || req->port == NULL ||
+        pthread_mutex_init(&req->lock, NULL) != 0) {
+        free(req->host);
+        free(req->port);
+        free(req);
+        return HTTP_ERR_IO;
+    }
+
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, dns_worker, req) != 0) {
+        pthread_mutex_destroy(&req->lock);
+        free(req->host);
+        free(req->port);
+        free(req);
+        return HTTP_ERR_IO;
+    }
+
+    for (;;) {
+        pthread_mutex_lock(&req->lock);
+        bool done = req->done;
+        pthread_mutex_unlock(&req->lock);
+        if (done) {
+            pthread_join(thread, NULL);
+            *res = req->res;
+            *gai_out = req->gai;
+            pthread_mutex_destroy(&req->lock);
+            free(req);
+            return 0;
+        }
+        if (stop_requested(stop))
+            return abandon_dns(req, thread, HTTP_ERR_CANCELED);
+        if (mono_ms() >= deadline)
+            return abandon_dns(req, thread, HTTP_ERR_TIMEOUT);
+        sleep_ms(20);
+    }
+}
+
+/* Connects one resolved address before the shared deadline. */
+static int tcp_connect_addr(const struct addrinfo *ai, uint64_t deadline,
                             const _Atomic bool *stop)
 {
+    if (stop_requested(stop) || mono_ms() >= deadline)
+        return -1;
     int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
     if (fd < 0)
         return -1;
@@ -97,7 +205,6 @@ static int tcp_connect_addr(const struct addrinfo *ai, int timeout_ms,
             close(fd);
             return -1;
         }
-        uint64_t deadline = mono_ms() + (uint64_t)timeout_ms;
         int w = wait_fd(fd, POLLOUT, 200, stop, deadline);
         if (w != 1) {
             close(fd);
@@ -119,17 +226,31 @@ int http_connect(http_conn_t *c, const url_t *u, int connect_timeout_ms,
                  const _Atomic bool *stop, char *err, size_t errlen)
 {
     (void)ca_file; /* the CA bundle is loaded once by tls_init() */
+    if (stop_requested(stop)) {
+        snprintf(err, errlen, "connection cancelled");
+        return HTTP_ERR_CANCELED;
+    }
     if (strcmp(u->scheme, "https") == 0 && !tls_available()) {
         snprintf(err, errlen, "TLS support is not compiled in");
         return HTTP_ERR_TLS;
     }
 
-    struct addrinfo hints;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
+    uint64_t deadline = mono_ms() + (uint64_t)connect_timeout_ms;
     struct addrinfo *res = NULL;
-    int gai = getaddrinfo(u->host, u->port, &hints, &res);
+    int gai = 0;
+    int rc = resolve_addresses(u->host, u->port, deadline, stop, &res, &gai);
+    if (rc == HTTP_ERR_CANCELED) {
+        snprintf(err, errlen, "connection cancelled");
+        return rc;
+    }
+    if (rc == HTTP_ERR_TIMEOUT) {
+        snprintf(err, errlen, "DNS resolution timed out");
+        return rc;
+    }
+    if (rc != 0) {
+        snprintf(err, errlen, "cannot start DNS resolution for %s", u->host);
+        return rc;
+    }
     if (gai != 0) {
         snprintf(err, errlen, "cannot resolve %s: %s", u->host, gai_strerror(gai));
         return HTTP_ERR_IO;
@@ -137,7 +258,7 @@ int http_connect(http_conn_t *c, const url_t *u, int connect_timeout_ms,
 
     int fd = -1;
     for (const struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
-        fd = tcp_connect_addr(ai, connect_timeout_ms, stop);
+        fd = tcp_connect_addr(ai, deadline, stop);
         if (fd >= 0)
             break;
         if (stop_requested(stop)) {
@@ -145,9 +266,19 @@ int http_connect(http_conn_t *c, const url_t *u, int connect_timeout_ms,
             snprintf(err, errlen, "connection cancelled");
             return HTTP_ERR_CANCELED;
         }
+        if (mono_ms() >= deadline)
+            break;
     }
     freeaddrinfo(res);
     if (fd < 0) {
+        if (stop_requested(stop)) {
+            snprintf(err, errlen, "connection cancelled");
+            return HTTP_ERR_CANCELED;
+        }
+        if (mono_ms() >= deadline) {
+            snprintf(err, errlen, "connection timed out");
+            return HTTP_ERR_TIMEOUT;
+        }
         snprintf(err, errlen, "cannot connect to %s:%s", u->host, u->port);
         return HTTP_ERR_IO;
     }

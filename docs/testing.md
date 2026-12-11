@@ -53,6 +53,9 @@ mock 同时扮演控制面与节点：
 | 取消 | 30 s 运行中收到 SIGTERM | 退出 1；`IDLE`；会话已释放 |
 | busy | 同一 state 路径启动第二个实例 | 第二个退出码 3 |
 | 节点拒绝 | mock `--reject` | 退出 1；`FAILED`；`failed_phase=DOWNLOAD`；错误含 “rejected” |
+| 上传确认速率 | mock `--upload-mode mixed` | 仅首个 4 KiB 请求返回 2xx；仍 `DONE`，但上传速率低于 1 Mbps |
+| 确认后 403 | mock `--upload-mode fatal` | 首个请求 2xx、后续 403；退出 1；`FAILED`；`failed_phase=UPLOAD` |
+| 锁初始化失败 | 状态目录不可创建或锁文件不可打开 | 立即退出 1，错误包含目录或锁信息 |
 
 运行：
 
@@ -69,9 +72,10 @@ python3 tests/integration.py --binary build/speedtestd --only 'complete run' --v
 
 ## 4. LuCI 渲染 harness（`tests/luci/`）
 
-不依赖路由器，用 mock 的 `L/E/rpc/ui/view` 在普通浏览器里加载真实视图：
+不依赖路由器，用 mock 的 `L/E/rpc/ui/view` 在普通浏览器里加载真实视图。自动化回归直接加载真实视图与 rpcd 插件：
 
 ```sh
+node --test tests/luci/*.test.cjs
 python -m http.server 8765 --bind 127.0.0.1   # 仓库根目录
 # 打开 http://127.0.0.1:8765/tests/luci/index.html
 ```
@@ -84,6 +88,8 @@ python -m http.server 8765 --bind 127.0.0.1   # 仓库根目录
 - DONE 显示下载/上传/延迟
 - 后端弹层显示“全球网测”，speedtest.net 标记未支持
 - FAILED 显示错误条，GO 按钮可重试
+- 运行中显示停止按钮，点击后调用 `speedtest.stop`
+- rpcd 启动失败返回错误并保留旧结果；状态修复不会覆盖并发完成的 DONE
 
 注意：`hidden` 是 HTMLElement 属性，SVG `<g>` 需要显式增删属性；harness 暴露了这个问题并已修复。
 

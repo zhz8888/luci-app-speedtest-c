@@ -37,6 +37,9 @@ msgstr "延迟 ms"
 msgid "Speed Test"
 msgstr "测速"
 
+msgid "Stop"
+msgstr "停止"
+
 msgid "Switch backend"
 msgstr "切换后端"
 

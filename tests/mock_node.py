@@ -36,6 +36,7 @@ class Stats:
         self.tokens_ok = 0
         self.tokens_bad = 0
         self.upload_bytes = 0
+        self.upload_confirmed = 0
         self.upload_requests = 0
         self.download_requests = 0
         self.download_bytes = 0
@@ -50,6 +51,7 @@ class Stats:
                 "tokens_ok": self.tokens_ok,
                 "tokens_bad": self.tokens_bad,
                 "upload_bytes": self.upload_bytes,
+                "upload_confirmed": self.upload_confirmed,
                 "upload_requests": self.upload_requests,
                 "download_requests": self.download_requests,
                 "download_bytes": self.download_bytes,
@@ -268,10 +270,19 @@ class Handler(BaseHTTPRequestHandler):
         with self.stats.lock:
             self.stats.upload_bytes += payload_bytes
             self.stats.upload_requests += 1
+            attempt = self.stats.upload_requests
         if received != length:
             self.send_body(400, b"short body")
             return
-        self.send_body(200, b"0")
+        status = 200
+        if self.server.upload_mode == "mixed" and attempt > 1:
+            status = 500
+        elif self.server.upload_mode == "fatal" and attempt > 1:
+            status = 403
+        if status == 200:
+            with self.stats.lock:
+                self.stats.upload_confirmed += payload_bytes
+        self.send_body(status, b"0")
 
 
 # Starts the loopback mock server and publishes its port.
@@ -281,6 +292,7 @@ def main():
     parser.add_argument("--port-file", required=True)
     parser.add_argument("--chunked-control", action="store_true")
     parser.add_argument("--reject", action="store_true")
+    parser.add_argument("--upload-mode", choices=["normal", "mixed", "fatal"], default="normal")
     parser.add_argument("--payload", type=int, default=4 << 20)
     args = parser.parse_args()
 
@@ -289,6 +301,7 @@ def main():
     server.stats = Stats()
     server.chunked_control = args.chunked_control
     server.reject = args.reject
+    server.upload_mode = args.upload_mode
     server.payload = args.payload
     with open(args.port_file, "w", encoding="utf-8") as handle:
         handle.write(str(server.server_address[1]))

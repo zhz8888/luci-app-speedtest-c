@@ -50,7 +50,7 @@ enum {
 int transfer_download(const transfer_cfg_t *cfg, transfer_result_t *res);
 int transfer_upload(const transfer_cfg_t *cfg, transfer_result_t *res);
 
-/* Auto worker count: CPU cores capped at 8. */
+/* Auto worker count: CPU cores capped at 8 for download, 16 for upload. */
 int transfer_worker_limit(int configured);
 
 #endif

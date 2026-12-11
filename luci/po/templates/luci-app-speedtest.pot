@@ -47,7 +47,11 @@ msgstr ""
 msgid "Speed Test"
 msgstr ""
 
-#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:482
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:462
+msgid "Stop"
+msgstr ""
+
+#: luci/htdocs/luci-static/resources/view/speedtest/overview.js:484
 msgid "Switch backend"
 msgstr ""
 

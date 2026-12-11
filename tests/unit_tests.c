@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "caict.h"
+#include "http.h"
 #include "json.h"
 #include "md5.h"
 #include "state.h"
@@ -208,6 +209,25 @@ static void test_state(void)
     rmdir(dir);
 }
 
+/* Checks that cancellation is observed before starting a connection. */
+static void test_http_cancel(void)
+{
+    url_t u;
+    char err[160];
+    CHECK(url_parse("http://127.0.0.1:1", &u, err, sizeof(err)),
+          "parse connection URL: %s", err);
+    snprintf(u.host, sizeof(u.host), "%s", "bad..host");
+    _Atomic bool stop = true;
+    http_conn_t conn;
+    http_conn_init(&conn);
+    int rc = http_connect(&conn, &u, 100, 100, NULL, &stop,
+                          err, sizeof(err));
+    http_conn_close(&conn);
+    CHECK(rc == HTTP_ERR_CANCELED,
+          "pre-cancelled connect returned %d, expected %d", rc,
+          HTTP_ERR_CANCELED);
+}
+
 /* Checks dirname and host validation helpers. */
 static void test_paths(void)
 {
@@ -230,6 +250,7 @@ int main(void)
     test_welford();
     test_ping_stats();
     test_state();
+    test_http_cancel();
     test_paths();
     if (failures != 0) {
         fprintf(stderr, "%d test(s) failed\n", failures);

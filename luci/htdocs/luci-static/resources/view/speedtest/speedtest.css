@@ -129,6 +129,21 @@
 .speedtest-app .st-go:active:not(:disabled) { transform: translate(-50%, -50%) scale(.94); }
 .speedtest-app .st-go:focus-visible { background: rgba(133, 235, 205, .24); border-color: var(--st-text); }
 
+.speedtest-app .st-stop {
+	position: absolute;
+	top: calc(50% + 58px);
+	left: 50%;
+	transform: translateX(-50%);
+	padding: 4px 14px;
+	border-radius: 999px;
+	background: var(--st-button);
+	color: var(--st-poor);
+	font-size: 12px;
+	font-weight: 700;
+}
+.speedtest-app .st-stop:active:not(:disabled) { background: var(--st-surface); }
+.speedtest-app .st-stop:focus-visible { outline: 2px solid var(--st-poor); outline-offset: 2px; }
+
 .st-readout {
 	position: absolute;
 	top: calc(50% + 24px);

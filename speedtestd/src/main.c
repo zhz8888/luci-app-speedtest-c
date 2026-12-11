@@ -468,31 +468,41 @@ int main(int argc, char **argv)
     }
 
     char *dir = path_dirname(cfg.state_path);
-    if (dir != NULL) {
-        if (!mkdir_p(dir, 0700))
-            fprintf(stderr, "speedtestd: cannot create %s: %s\n", dir,
-                    strerror(errno));
+    if (dir == NULL || !mkdir_p(dir, 0700)) {
+        fprintf(stderr, "speedtestd: cannot create state directory %s: %s\n",
+                dir != NULL ? dir : cfg.state_path, strerror(errno));
         free(dir);
+        return 1;
     }
+    free(dir);
 
     /* One daemon per state file; a second run exits 3. */
     char lock_path[PATH_MAX];
     int n = snprintf(lock_path, sizeof(lock_path), "%s.lock", cfg.state_path);
-    int lock_fd = -1;
-    if (n > 0 && (size_t)n < sizeof(lock_path)) {
-        lock_fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-        if (lock_fd >= 0) {
-            if (flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
-                fprintf(stderr, "speedtestd: another run is already active\n");
-                close(lock_fd);
-                return 3;
-            }
-            char pidbuf[32];
-            int len = snprintf(pidbuf, sizeof(pidbuf), "%d\n", (int)getpid());
-            if (ftruncate(lock_fd, 0) == 0)
-                (void)!write(lock_fd, pidbuf, (size_t)len);
-        }
+    if (n < 0 || (size_t)n >= sizeof(lock_path)) {
+        fprintf(stderr, "speedtestd: state lock path is too long\n");
+        return 1;
     }
+    int lock_fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (lock_fd < 0) {
+        fprintf(stderr, "speedtestd: cannot open state lock %s: %s\n",
+                lock_path, strerror(errno));
+        return 1;
+    }
+    if (flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
+        int lock_err = errno;
+        if (lock_err == EWOULDBLOCK || lock_err == EAGAIN)
+            fprintf(stderr, "speedtestd: another run is already active\n");
+        else
+            fprintf(stderr, "speedtestd: cannot acquire state lock: %s\n",
+                    strerror(lock_err));
+        close(lock_fd);
+        return (lock_err == EWOULDBLOCK || lock_err == EAGAIN) ? 3 : 1;
+    }
+    char pidbuf[32];
+    int len = snprintf(pidbuf, sizeof(pidbuf), "%d\n", (int)getpid());
+    if (ftruncate(lock_fd, 0) == 0)
+        (void)!write(lock_fd, pidbuf, (size_t)len);
 
     log_init(cfg.log_path, cfg.verbose);
     log_info("speedtestd %s starting (backend=%s, duration=%ds, threads=%d)",

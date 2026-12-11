@@ -223,6 +223,10 @@ def test_cancel(binary):
                                 stderr=subprocess.DEVNULL)
         wait_state(state, lambda s: s.get("phase") == "DOWNLOAD", 20,
                    "download phase")
+        deadline = time.time() + 5
+        while stats(port)["issued"] < 1 and time.time() < deadline:
+            time.sleep(0.05)
+        check(stats(port)["issued"] >= 1, "session was not issued before cancel")
         proc.send_signal(signal.SIGTERM)
         proc.wait(timeout=20)
         check(proc.returncode == 1,
@@ -282,6 +286,99 @@ def test_reject(binary):
         stop_mock(mock, work)
 
 
+# Checks that upload throughput counts only 2xx-confirmed payload bytes.
+def test_upload_confirmed_rate(binary):
+    mock, port, work = start_mock(["--upload-mode", "mixed"])
+    try:
+        state = os.path.join(work, "state.json")
+        log = os.path.join(work, "run.log")
+        command = [
+            binary,
+            "--custom-url", f"127.0.0.1:{port}",
+            "--state", state,
+            "--log", log,
+            "--duration", "1",
+            "--threads", "1",
+            "--no-download",
+        ]
+        result = subprocess.run(command, capture_output=True, timeout=30)
+        check(result.returncode == 0,
+              f"exit code {result.returncode}\n{log_tail(log)}")
+        final = read_state(state)
+        data = stats(port)
+        check(final["phase"] == "DONE", f"phase is {final['phase']}")
+        check(data["upload_confirmed"] == 4096,
+              f"confirmed {data['upload_confirmed']} bytes, expected 4096")
+        check(data["upload_bytes"] > 64 * 1024,
+              f"only {data['upload_bytes']} bytes sent")
+        check(final["upload_mbps"] < 1.0,
+              f"upload rate {final['upload_mbps']} includes unconfirmed bytes")
+        print("  upload rate counts only confirmed bytes")
+    finally:
+        stop_mock(mock, work)
+
+
+# Checks that a 403 after confirmed data still fails the upload phase.
+def test_upload_fatal_after_data(binary):
+    mock, port, work = start_mock(["--upload-mode", "fatal"])
+    try:
+        state = os.path.join(work, "state.json")
+        log = os.path.join(work, "run.log")
+        command = [
+            binary,
+            "--custom-url", f"127.0.0.1:{port}",
+            "--state", state,
+            "--log", log,
+            "--duration", "1",
+            "--threads", "1",
+            "--no-download",
+        ]
+        result = subprocess.run(command, capture_output=True, timeout=30)
+        check(result.returncode == 1,
+              f"exit code {result.returncode}, expected 1\n{log_tail(log)}")
+        final = read_state(state)
+        check(final["phase"] == "FAILED", f"phase is {final['phase']}")
+        check(final["failed_phase"] == "UPLOAD",
+              f"failed phase is {final['failed_phase']}")
+        check("rejected" in (final["error"] or "").lower(),
+              f"unexpected error: {final['error']}")
+        print("  upload 403 fails even after confirmed data")
+    finally:
+        stop_mock(mock, work)
+
+
+# Checks that state directory and lock setup failures stop the daemon.
+def test_lock_setup_failure(binary):
+    with tempfile.TemporaryDirectory(prefix="speedtest-lock-") as work:
+        blocker = os.path.join(work, "blocker")
+        with open(blocker, "w", encoding="utf-8") as handle:
+            handle.write("not a directory")
+        state = os.path.join(blocker, "state.json")
+        command = [
+            binary,
+            "--custom-url", "127.0.0.1:1",
+            "--state", state,
+            "--log", os.path.join(work, "run.log"),
+            "--duration", "1",
+        ]
+        result = subprocess.run(command, capture_output=True, timeout=10)
+        stderr = result.stderr.decode(errors="replace")
+        check(result.returncode == 1,
+              f"exit code {result.returncode}, expected 1: {stderr}")
+        check("cannot open state lock" in stderr,
+              f"missing lock error: {stderr}")
+
+        state = "/proc/speedtest-test-%d/state.json" % os.getpid()
+        command[command.index("--state") + 1] = state
+        result = subprocess.run(command, capture_output=True, timeout=10)
+        stderr = result.stderr.decode(errors="replace")
+        check(result.returncode == 1,
+              f"exit code {result.returncode}, expected 1: {stderr}")
+        check("cannot create state directory" in stderr,
+              f"missing directory error: {stderr}")
+        print("  state directory and lock setup failures stop the daemon")
+
+
 # Runs the integration suite and returns non-zero on failures.
 def main():
     parser = argparse.ArgumentParser()
@@ -304,6 +401,9 @@ def main():
         ("cancel", test_cancel),
         ("busy lock", test_busy),
         ("rejected session", test_reject),
+        ("upload confirmed rate", test_upload_confirmed_rate),
+        ("upload fatal after data", test_upload_fatal_after_data),
+        ("lock setup failure", test_lock_setup_failure),
     ]
     if args.only:
         tests = [item for item in tests if item[0] == args.only]

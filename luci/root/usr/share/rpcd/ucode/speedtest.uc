@@ -14,6 +14,7 @@ const uci = require('uci');
 const STATE_PATH = '/tmp/speedtest/state.json';
 const PROG = '/usr/bin/speedtestd';
 const INIT = '/etc/init.d/speedtest';
+let state_seq = 0;
 
 /* Phases that mean a test is in progress. */
 const BUSY = {
@@ -55,15 +56,20 @@ function read_state() {
 	}
 }
 
-/* Writes the state atomically, falling back to a direct write. */
+/* Writes the state through a private temporary file and atomic rename. */
 function write_state(st) {
 	let text = sprintf('%J\n', st);
-	let tmp = STATE_PATH + '.tmp';
+	let instance = 0;
+	try { instance = fs.stat('/proc/self').ino; } catch (e) {}
+	state_seq++;
+	let tmp = sprintf('%s.rpcd.%d.%d.%d', STATE_PATH, time(), instance, state_seq);
 	try {
 		fs.writefile(tmp, text);
 		fs.rename(tmp, STATE_PATH);
+		return true;
 	} catch (e) {
-		try { fs.writefile(STATE_PATH, text); } catch (e2) {}
+		try { fs.unlink(tmp); } catch (e2) {}
+		return false;
 	}
 }
 
@@ -107,8 +113,7 @@ function run(command) {
 	if (!handle)
 		return -1;
 	handle.read('all');
-	handle.close();
-	return 0;
+	return handle.close();
 }
 
 /* Returns req.args for both rpcd call shapes. */
@@ -146,13 +151,20 @@ function status() {
 
 	/* A killed daemon leaves a running phase behind; repair it on read. */
 	if (BUSY[st.phase] && !pid_alive(st.pid)) {
-		let phase = st.phase;
-		st.phase = 'FAILED';
-		st.failed_phase = phase;
-		st.error = st.error ?? 'speedtestd exited before finishing';
-		st.current_mbps = 0;
-		st.updated_at = time();
-		write_state(st);
+		let latest = read_state();
+		if (!latest || (latest.pid == st.pid && latest.phase == st.phase &&
+		                latest.started_at == st.started_at)) {
+			let phase = st.phase;
+			st.phase = 'FAILED';
+			st.failed_phase = phase;
+			st.error = st.error ?? 'speedtestd exited before finishing';
+			st.current_mbps = 0;
+			st.updated_at = time();
+			if (latest)
+				write_state(st);
+		} else {
+			st = latest;
+		}
 	}
 
 	if (type(st.backend) != 'string' || !BACKENDS[st.backend])
@@ -176,9 +188,14 @@ function start(req) {
 	if (!set_backend(backend))
 		return { ok: false, error: 'cannot save the backend' };
 
-	/* Clear the previous result so the UI shows CONNECTING, not stale DONE. */
+	/* Clear the previous result, restoring it if init cannot start. */
+	let previous = read_state();
 	try { fs.unlink(STATE_PATH); } catch (e) {}
-	run(INIT + ' start');
+	if (run(INIT + ' start') != 0) {
+		if (previous)
+			write_state(previous);
+		return { ok: false, error: 'cannot start speedtestd' };
+	}
 	return { ok: true, backend: backend };
 }
 

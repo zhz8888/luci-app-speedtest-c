@@ -210,7 +210,7 @@ Content-Type: application/octet-stream
 
 ## 7. 状态与 ubus
 
-状态文件与 ubus 字段见 README。C 进程只写 `/tmp/speedtest/state.json`；ucode 插件读取并把“阶段运行中但 `/proc/<pid>/comm` 不是 speedtestd”补成 `FAILED`。
+状态文件与 ubus 字段见 README。C 进程只写 `/tmp/speedtest/state.json`；ucode 插件读取并把“阶段运行中但 `/proc/<pid>/comm` 不是 speedtestd”补成 `FAILED`。修复前会重读状态，只有快照未变化时才通过独立临时文件原子写回，避免覆盖并发完成的最终结果。
 
 ## 8. 错误映射
 

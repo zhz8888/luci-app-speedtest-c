@@ -209,7 +209,7 @@ ubus methods:
 | `speedtest.stop` | — | `{ ok: true }`. |
 | `speedtest.backend` | `backend` | `{ ok: true }`; only `global` is available. |
 
-When `status` sees a running phase whose PID is no longer `speedtestd`, it repairs the state to `FAILED` and records `failed_phase`.
+When `status` sees a running phase whose PID is no longer `speedtestd`, it returns a repaired `FAILED` status and records `failed_phase`. It persists the repair only when the stale snapshot is unchanged, so a concurrent final result is preserved.
 
 The ACL grants logged-in users these four methods and read/write access to the `speedtest` UCI configuration.
 
@@ -303,8 +303,9 @@ Makefile.dev           Native build and test entry point
 Native checks:
 
 ```sh
-make -f Makefile.dev test          # MD5, token, URL, JSON, Welford, state file
-make -f Makefile.dev integration   # complete run, chunked, custom URL, cancel, busy, reject
+make -f Makefile.dev test          # MD5, token, URL, JSON, Welford, state, HTTP cancellation
+make -f Makefile.dev integration   # complete run, chunked, custom URL, cancel, busy, reject, upload failures, lock setup
+node --test tests/luci/*.test.cjs   # LuCI stop button and rpcd gateway regressions
 make -f Makefile.dev asan          # ASan + UBSan unit tests
 ```
 
@@ -312,7 +313,7 @@ CI runs on every push, pull request, and manual dispatch:
 
 | Job | Contents |
 | --- | --- |
-| `native` | JS/JSON/shell/Python static checks, `-Werror` build, unit tests, end-to-end tests, size gate. |
+| `native` | JS/JSON/shell/Python static checks, LuCI/rpcd regression tests, `-Werror` build, unit tests, end-to-end tests, size gate. |
 | `sanitizers` | ASan + UBSan build, unit tests, end-to-end tests with `detect_leaks=1`. |
 | `tls` | Installs `libmbedtls-dev`, builds with `TLS=1`, runs unit and end-to-end tests. |
 | `openwrt` | Builds both packages with the 23.05.5 and 24.10.0 x86_64 SDKs and uploads ipk/apk artifacts. |

@@ -68,6 +68,7 @@
 | 下载 worker | `--threads` 或 CPU 核数（上限 8） | 独立连接循环 GET，原子累加字节 |
 | 上传 worker | 上限 `--threads` 或 CPU 核数（上限 16），active 从 1 增长 | multipart POST、确认字节、载荷自适应 |
 | 探测线程 | 最多 8 | 节点候选的一次性延迟探测 |
+| DNS 解析线程 | 每个未完成解析最多 1 | 后台执行 `getaddrinfo`；调用方按总截止时间和 stop 等待，超时后分离 |
 
 共享状态只用 C11 原子：
 
@@ -101,7 +102,7 @@ Welford 的 `stable` 提前结束需要至少 200 个 50 ms 样本（10 s），�
 ## 6. HTTP 与 TLS
 
 - URL 只允许 http/https；拒绝 userinfo、非法端口、非法主机。
-- 连接：`getaddrinfo` → 非阻塞 `connect` → `poll(POLLOUT)`，8 s 超时。
+- 连接：可取消的后台 `getaddrinfo` → 非阻塞 `connect` → `poll(POLLOUT)`；DNS 与全部地址共享一个 8 s 总截止时间。
 - 请求一律 `Connection: close`；头部上限 64 KiB。
 - 小响应（控制面、dovalid）支持 chunked 解码；下载数据面按原始正文计数。
 - TLS：mbedTLS `VERIFY_REQUIRED`，`mbedtls_ssl_set_hostname` 提供 SNI 与主机名校验，CA 默认 `/etc/ssl/certs/ca-certificates.crt`；BIO 在 `EAGAIN` 时返回 `WANT_READ/WANT_WRITE`，由外层 poll 等待。

@@ -227,6 +227,11 @@ function paint() {
 		go.hidden = busy;
 		go.disabled = pending || !state.installed;
 	}
+	let stop = q('#st-stop');
+	if (stop) {
+		stop.hidden = !busy;
+		stop.disabled = pending;
+	}
 	let readout = q('#st-readout');
 	if (readout) readout.hidden = !busy;
 	let needle = q('#st-needle-group');
@@ -453,6 +458,8 @@ function build() {
 				E('div', { 'class': 'st-gauge-wrap', 'id': 'st-gauge-wrap' }),
 				E('button', { 'class': 'st-go', 'id': 'st-go', 'type': 'button', 'click': begin },
 					_('GO')),
+				E('button', { 'class': 'st-stop', 'id': 'st-stop', 'type': 'button', 'hidden': true, 'click': stopRun },
+					_('Stop')),
 				E('div', { 'class': 'st-readout', 'id': 'st-readout', 'hidden': true }, [
 					E('output', { 'class': 'st-readout-value', 'id': 'st-readout-value' }, '···'),
 					E('span', { 'class': 'st-readout-unit', 'id': 'st-readout-unit' }, '')

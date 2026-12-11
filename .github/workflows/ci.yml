@@ -36,6 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           node --check luci/htdocs/luci-static/resources/view/speedtest/overview.js
+          node --test tests/luci/*.test.cjs
           python3 -m json.tool luci/root/usr/share/luci/menu.d/luci-app-speedtest.json >/dev/null
           python3 -m json.tool luci/root/usr/share/rpcd/acl.d/luci-app-speedtest.json >/dev/null
           sh -n speedtestd/files/speedtest.init

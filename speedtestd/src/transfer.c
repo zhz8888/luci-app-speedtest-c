@@ -214,7 +214,8 @@ static void *sampler_worker(void *arg)
         if (atomic_load_explicit(&t->fatal, memory_order_relaxed))
             break;
         now = mono_ms();
-        uint64_t total = atomic_load_explicit(&t->total, memory_order_relaxed);
+        uint64_t total = atomic_load_explicit(
+            t->upload ? &t->confirmed : &t->total, memory_order_relaxed);
         double elapsed_s = (double)(now - start) / 1000.0;
         double dt_s = (double)(now - prev_ms) / 1000.0;
         if (dt_s <= 0)
@@ -570,6 +571,11 @@ static int run_transfer(const transfer_cfg_t *cfg, transfer_result_t *res,
     if (stop_requested(cfg->external_stop)) {
         res->error_kind = TRANSFER_CANCELED;
         snprintf(res->error, sizeof(res->error), "cancelled");
+    } else if (atomic_load_explicit(&t.fatal, memory_order_relaxed)) {
+        res->error_kind = TRANSFER_REJECTED;
+        snprintf(res->error, sizeof(res->error),
+                 "node rejected the %s (HTTP 403)",
+                 upload ? "upload" : "download");
     } else if (start_failed) {
         /* Keep the thread creation error. */
     } else if (upload) {
