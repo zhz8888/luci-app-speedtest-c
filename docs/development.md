@@ -94,7 +94,7 @@ CI 在每次 push、PR 与手动触发时运行：
 | `openwrt` | 三个并发 matrix job 分别解析 23.05、24.10、25.12 的最新稳定 x86_64 SDK，构建后端、LuCI 应用与简体中文翻译包，并上传 ipk/apk 产物。 |
 | `summary` | 始终运行，输出每个 OpenWrt 系列解析到的 SDK 版本、成功/失败状态与汇总结果。 |
 
-`openwrt` 依赖 `native` 通过，三个 SDK job 同时运行且互不取消。更新后的矩阵尚未经过 CI 实际执行；本机 24.10.8 SDK 已成功构建后端、LuCI 应用与翻译包，23.05/25.12 仍待 CI 验证。
+`openwrt` 依赖 `native` 通过，三个 SDK job 同时运行且互不取消。23.05、24.10、25.12 三个系列均已在 CI 成功构建后端、LuCI 应用与翻译包。
 
 更完整的测试覆盖与已知缺口见 [`testing.md`](testing.md)。
 
@@ -222,7 +222,7 @@ CI runs on every push, pull request, and manual dispatch:
 | `openwrt` | Three concurrent matrix jobs resolve the latest stable x86_64 SDK for 23.05, 24.10, and 25.12, build the backend, LuCI app, and Simplified Chinese translation package, and upload ipk/apk artifacts. |
 | `summary` | Always runs and reports the resolved SDK version, success/failure status, and aggregate result for each OpenWrt series. |
 
-The `openwrt` job depends on `native`. The three SDK jobs run concurrently without cancelling each other. The updated matrix has not yet been exercised by CI; the 24.10.8 SDK build passes locally, while 23.05 and 25.12 still await CI verification.
+The `openwrt` job depends on `native`. The three SDK jobs run concurrently without cancelling each other. The 23.05, 24.10, and 25.12 series all build the backend, LuCI app, and translation package successfully in CI.
 
 See [`testing.md`](testing.md) for fuller test coverage and known gaps.
 

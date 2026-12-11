@@ -86,7 +86,7 @@ UCI 选项、CLI 参数、退出码与状态文件格式见 [`docs/configuration
 
 ## 限制与路线图
 
-- OpenWrt 23.05 与 25.12 的 SDK 打包及 Release 产物尚未验证；24.10.8 SDK 已在本机构建通过。
+- OpenWrt 23.05、24.10 与 25.12 的 SDK 打包已在 CI 通过；Release 产物尚未验证。
 - 尚未与 CAICT 生产节点做精度对比，尚未在真机上验收，也未执行 24 小时 soak。
 - 控制面 HTTPS 会校验证书，但节点会话与测速流量使用明文 HTTP。
 - 未实现 ICMP、speedtest.net / Ookla 后端或内置节点表。
