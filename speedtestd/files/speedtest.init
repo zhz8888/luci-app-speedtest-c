@@ -1,0 +1,63 @@
+#!/bin/sh /etc/rc.common
+
+START=90
+STOP=10
+USE_PROCD=1
+
+PROG=/usr/bin/speedtestd
+STATE_DIR=/tmp/speedtest
+
+# The backend is started on demand by speedtest.start; never at boot.
+boot() {
+	:
+}
+
+start_service() {
+	local backend duration threads bandwidth fallback ping_mode
+	local province city operator keyword server custom_url ca_file
+
+	config_load speedtest
+	config_get backend settings backend 'global'
+	config_get duration settings duration '10'
+	config_get threads settings threads '0'
+	config_get bandwidth settings bandwidth '500'
+	config_get fallback settings fallback '3'
+	config_get ping_mode settings ping_mode 'http'
+	config_get province settings province ''
+	config_get city settings city ''
+	config_get operator settings operator ''
+	config_get keyword settings keyword ''
+	config_get server settings server ''
+	config_get custom_url settings custom_url ''
+	config_get ca_file settings ca_file '/etc/ssl/certs/ca-certificates.crt'
+
+	mkdir -p "$STATE_DIR"
+	chmod 700 "$STATE_DIR"
+
+	procd_open_instance
+	procd_set_param command "$PROG" \
+		--backend "$backend" \
+		--state "$STATE_DIR/state.json" \
+		--log "$STATE_DIR/run.log" \
+		--duration "$duration" \
+		--threads "$threads" \
+		--bandwidth "$bandwidth" \
+		--fallback "$fallback" \
+		--ping-mode "$ping_mode" \
+		--province "$province" \
+		--city "$city" \
+		--operator "$operator" \
+		--keyword "$keyword" \
+		--server "$server" \
+		--custom-url "$custom_url" \
+		--ca-file "$ca_file"
+	procd_set_param respawn 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+reload_service() {
+	stop
+	start
+}

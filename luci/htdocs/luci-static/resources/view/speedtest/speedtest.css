@@ -1,0 +1,202 @@
+/* Full-screen CAICT speed test view. All rules are scoped to .speedtest-app
+ * so LuCI's own stylesheet is left untouched. */
+
+.speedtest-app {
+	--st-bg: #0c121b;
+	--st-surface: #18212e;
+	--st-button: #233246;
+	--st-text: #f1f5fa;
+	--st-dim: #96a5b9;
+	--st-line: #283444;
+	--st-accent: #85ebcd;
+	--st-up: #c06bff;
+	--st-poor: #f0625a;
+	--st-phase: var(--st-accent);
+	--st-dial: clamp(150px, min(60vmin, calc(100vh - 280px)), 300px);
+	position: fixed;
+	inset: 0;
+	z-index: 1000;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	background: var(--st-bg);
+	color: var(--st-text);
+	font: 14px "Noto Sans CJK SC", "DejaVu Sans", sans-serif;
+	user-select: none;
+}
+
+.speedtest-app[data-phase="UPLOAD"] { --st-phase: var(--st-up); }
+.speedtest-app[data-phase="FAILED"] { --st-phase: var(--st-poor); }
+.speedtest-app * { box-sizing: border-box; }
+.speedtest-app [hidden] { display: none !important; }
+.speedtest-app button {
+	font: inherit;
+	color: inherit;
+	border: 0;
+	background: transparent;
+	cursor: pointer;
+	outline: none;
+}
+.speedtest-app button:disabled { cursor: default; opacity: .55; }
+.speedtest-app button:focus-visible { outline: 2px solid var(--st-accent); outline-offset: 2px; }
+.speedtest-app output { display: inline-block; }
+.speedtest-app svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+.speedtest-app .st-exit {
+	position: absolute;
+	top: 12px;
+	left: 14px;
+	z-index: 2;
+	display: flex;
+	width: 34px;
+	height: 34px;
+	align-items: center;
+	justify-content: center;
+	border-radius: 50%;
+	background: rgba(255, 255, 255, .06);
+	color: var(--st-dim);
+	font-size: 21px;
+	line-height: 1;
+}
+.speedtest-app .st-exit:active { background: rgba(255, 255, 255, .14); }
+
+.st-screen {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	width: 100%;
+	max-width: 760px;
+	margin: 0 auto;
+	padding: 40px 20px 22px;
+	flex-direction: column;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+}
+
+.st-headlines { display: flex; width: 100%; flex-shrink: 0; gap: 8px; }
+.st-headline { display: flex; flex: 1; min-width: 0; flex-direction: column; align-items: center; }
+.st-headline-label { display: flex; align-items: baseline; gap: 4px; }
+.st-headline-label .st-arrow { color: var(--st-accent); font-size: 13px; font-weight: 700; }
+.st-headline-label .st-arrow.up { color: var(--st-up); }
+.st-headline-label span { color: var(--st-dim); font-size: 11px; }
+.st-headline-label .st-unit { color: var(--st-dim); font-size: 9px; }
+.st-headline-value { font-size: 26px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+
+.st-stats { display: flex; align-items: baseline; justify-content: center; gap: 18px; flex-shrink: 0; margin-top: -2px; }
+.st-stat { display: flex; align-items: baseline; gap: 4px; }
+.st-stat-label { color: var(--st-dim); font-size: 11px; }
+.st-stat-value { color: var(--st-text); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.st-stat-unit { color: var(--st-dim); font-size: 10px; }
+
+.st-dial { position: relative; width: var(--st-dial); height: calc(var(--st-dial) * 96 / 100); flex-shrink: 0; }
+.st-gauge-wrap { position: absolute; inset: 0; }
+.st-gauge { display: block; width: 100%; height: 100%; overflow: visible; }
+.st-gauge-bg { stroke: var(--st-line); stroke-width: 10; stroke-linecap: round; }
+.st-gauge-arc { stroke: var(--st-phase); stroke-width: 10; stroke-linecap: round; transition: stroke .2s; }
+.st-mark { fill: var(--st-dim); stroke: none; font-family: inherit; font-size: 10px; font-weight: 400; text-anchor: middle; dominant-baseline: middle; }
+.st-mark.on { fill: var(--st-text); }
+.st-needle { fill: var(--st-text); stroke: none; opacity: .9; }
+.st-hub { fill: var(--st-bg); stroke: var(--st-phase); stroke-width: 3; }
+
+.speedtest-app .st-go {
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	display: flex;
+	width: 42%;
+	height: 42%;
+	min-width: 84px;
+	min-height: 84px;
+	max-width: 128px;
+	max-height: 128px;
+	align-items: center;
+	justify-content: center;
+	transform: translate(-50%, -50%);
+	border: 3px solid var(--st-accent);
+	border-radius: 50%;
+	background: radial-gradient(circle, rgba(133, 235, 205, .14) 0%, rgba(133, 235, 205, .02) 70%, transparent 100%);
+	font-size: 1.5rem;
+	font-weight: 700;
+	transition: transform .12s, background .16s, border-color .16s;
+}
+.speedtest-app .st-go:active:not(:disabled) { transform: translate(-50%, -50%) scale(.94); }
+.speedtest-app .st-go:focus-visible { background: rgba(133, 235, 205, .24); border-color: var(--st-text); }
+
+.st-readout {
+	position: absolute;
+	top: calc(50% + 24px);
+	left: 50%;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	transform: translateX(-50%);
+	padding: 1px 10px 3px;
+	border-radius: 10px;
+	background: rgba(12, 18, 27, .82);
+	pointer-events: none;
+}
+.st-readout-value { font-size: clamp(26px, 7vmin, 38px); font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.st-readout-unit { margin-top: 2px; color: var(--st-phase); font-size: 11px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+
+.st-progress-track { width: 46%; max-width: 260px; height: 4px; flex-shrink: 0; overflow: hidden; border-radius: 2px; background: var(--st-line); }
+.st-progress-bar { width: 0; height: 100%; border-radius: 2px; background: var(--st-phase); transition: width .25s linear; }
+
+.st-where { display: flex; width: 100%; flex-shrink: 0; gap: 10px; padding-top: 4px; }
+.st-info { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: center; gap: 6px; padding: 4px; border-radius: 11px; text-align: left; }
+.st-info-text { display: flex; min-width: 0; flex-direction: column; text-align: left; }
+.st-info-top, .st-info-bottom { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.st-info-top { font-size: 11px; font-weight: 700; line-height: 1.45; }
+.st-info-bottom { color: var(--st-dim); font-size: 10px; line-height: 1.45; }
+#st-backend:active:not(:disabled) { background: var(--st-button); }
+#st-backend:focus-visible { outline: 2px solid var(--st-accent); outline-offset: -2px; }
+
+.st-error {
+	max-width: 92%;
+	padding: 8px 12px;
+	border-radius: 10px;
+	background: rgba(240, 98, 90, .12);
+	color: var(--st-poor);
+	font-size: 12px;
+	line-height: 1.45;
+	text-align: center;
+	overflow-wrap: anywhere;
+}
+
+.st-scrim {
+	position: fixed;
+	inset: 0;
+	z-index: 3;
+	display: flex;
+	align-items: flex-end;
+	background: rgba(0, 0, 0, .6);
+}
+.st-sheet {
+	display: flex;
+	width: 100%;
+	max-height: 100%;
+	overflow: auto;
+	flex-direction: column;
+	gap: 10px;
+	padding: 20px 16px 16px;
+	border: 1px solid var(--st-line);
+	border-radius: 22px 22px 0 0;
+	background: var(--st-bg);
+}
+.st-sheet strong { font-size: 18px; }
+.st-sheet-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+.speedtest-app .st-sheet-button { width: 100%; min-height: 42px; padding: 10px 12px; border-radius: 11px; background: var(--st-button); font-size: 14px; }
+.speedtest-app .st-sheet-button:active:not(:disabled) { background: var(--st-surface); }
+.speedtest-app .st-sheet-button:focus-visible { outline: 2px solid var(--st-text); outline-offset: -2px; }
+.st-sheet-button.current { background: var(--st-accent); color: var(--st-bg); font-weight: 600; }
+.st-sheet-button.ghost { background: transparent; color: var(--st-dim); }
+
+@media (max-height: 560px) {
+	.speedtest-app { --st-dial: clamp(130px, calc(100vh - 250px), 220px); }
+	.st-screen { padding-top: 30px; padding-bottom: 12px; }
+	.st-headline-value { font-size: 21px; }
+}
+@media (min-width: 900px) {
+	.st-sheet { max-width: 420px; margin: 0 auto 24px; border-radius: 18px; }
+	.st-scrim { align-items: center; }
+}

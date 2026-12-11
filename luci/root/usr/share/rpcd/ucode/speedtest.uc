@@ -1,0 +1,207 @@
+#!/usr/bin/ucode
+'use strict';
+
+const fs = require('fs');
+const uci = require('uci');
+
+const STATE_PATH = '/tmp/speedtest/state.json';
+const PROG = '/usr/bin/speedtestd';
+const INIT = '/etc/init.d/speedtest';
+
+const BUSY = {
+	CONNECTING: true,
+	PING: true,
+	DOWNLOAD: true,
+	UPLOAD: true
+};
+
+const BACKENDS = {
+	global: true
+};
+
+function installed() {
+	try {
+		return fs.stat(PROG) != null;
+	} catch (e) {
+		return false;
+	}
+}
+
+function read_state() {
+	let raw = null;
+	try {
+		raw = fs.readfile(STATE_PATH);
+	} catch (e) {
+		return null;
+	}
+	if (!raw)
+		return null;
+	try {
+		let st = json(raw);
+		return type(st) == 'object' ? st : null;
+	} catch (e) {
+		return null;
+	}
+}
+
+function write_state(st) {
+	let text = sprintf('%J\n', st);
+	let tmp = STATE_PATH + '.tmp';
+	try {
+		fs.writefile(tmp, text);
+		fs.rename(tmp, STATE_PATH);
+	} catch (e) {
+		try { fs.writefile(STATE_PATH, text); } catch (e2) {}
+	}
+}
+
+function pid_alive(pid) {
+	if (!pid)
+		return false;
+	try {
+		let comm = fs.readfile('/proc/' + pid + '/comm');
+		return comm != null && trim(comm) == 'speedtestd';
+	} catch (e) {
+		return false;
+	}
+}
+
+function uci_get(section, option) {
+	try {
+		let ctx = uci.cursor();
+		return ctx.get('speedtest', section, option);
+	} catch (e) {
+		return null;
+	}
+}
+
+function set_backend(id) {
+	try {
+		let ctx = uci.cursor();
+		ctx.set('speedtest', 'settings', 'backend', id);
+		ctx.commit('speedtest');
+		return true;
+	} catch (e) {
+		return false;
+	}
+}
+
+function run(command) {
+	let handle = fs.popen(command + ' 2>&1', 'r');
+	if (!handle)
+		return -1;
+	handle.read('all');
+	handle.close();
+	return 0;
+}
+
+function method_args(req) {
+	if (type(req) == 'object' && type(req.args) == 'object')
+		return req.args;
+	return {};
+}
+
+function status() {
+	let st = read_state();
+	if (!st) {
+		st = {
+			schema: 1,
+			pid: 0,
+			phase: 'IDLE',
+			backend: uci_get('settings', 'backend') ?? 'global',
+			started_at: 0,
+			updated_at: 0,
+			isp: '',
+			ip: '',
+			sponsor: '',
+			server: '',
+			ping_ms: 0,
+			jitter_ms: 0,
+			download_mbps: 0,
+			upload_mbps: 0,
+			current_mbps: 0,
+			progress: 0,
+			error: null,
+			failed_phase: null
+		};
+	}
+
+	if (BUSY[st.phase] && !pid_alive(st.pid)) {
+		let phase = st.phase;
+		st.phase = 'FAILED';
+		st.failed_phase = phase;
+		st.error = st.error ?? 'speedtestd exited before finishing';
+		st.current_mbps = 0;
+		st.updated_at = time();
+		write_state(st);
+	}
+
+	if (type(st.backend) != 'string' || !BACKENDS[st.backend])
+		st.backend = uci_get('settings', 'backend') ?? 'global';
+
+	st.installed = installed();
+	return st;
+}
+
+function start(req) {
+	let args = method_args(req);
+	let backend = args.backend ?? 'global';
+
+	if (!BACKENDS[backend])
+		return { ok: false, error: 'unsupported backend' };
+	if (!installed())
+		return { ok: false, error: 'speedtestd is not installed' };
+	if (BUSY[status().phase])
+		return { ok: false, error: 'busy' };
+	if (!set_backend(backend))
+		return { ok: false, error: 'cannot save the backend' };
+
+	try { fs.unlink(STATE_PATH); } catch (e) {}
+	run(INIT + ' start');
+	return { ok: true, backend: backend };
+}
+
+function stop(req) {
+	run(INIT + ' stop');
+	return { ok: true };
+}
+
+function backend(req) {
+	let args = method_args(req);
+	let id = args.backend;
+
+	if (!BACKENDS[id])
+		return { ok: false, error: 'unsupported backend' };
+	if (BUSY[status().phase])
+		return { ok: false, error: 'busy' };
+	if (!set_backend(id))
+		return { ok: false, error: 'cannot save the backend' };
+	return { ok: true, backend: id };
+}
+
+return {
+	speedtest: {
+		status: {
+			call: function() {
+				return status();
+			}
+		},
+		start: {
+			args: { backend: '' },
+			call: function(req) {
+				return start(req);
+			}
+		},
+		stop: {
+			call: function(req) {
+				return stop(req);
+			}
+		},
+		backend: {
+			args: { backend: '' },
+			call: function(req) {
+				return backend(req);
+			}
+		}
+	}
+};

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LuCI speed test harness</title>
+<style>
+	html, body { margin: 0; padding: 0; min-height: 100%; background: #eef2f7; }
+	#app { min-height: 100vh; }
+	#notifications { position: fixed; right: 10px; bottom: 10px; z-index: 2000; display: flex; flex-direction: column; gap: 4px; font: 12px sans-serif; }
+	.harness-notification { padding: 6px 10px; border-radius: 6px; background: #fff3cd; color: #664d03; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="notifications"></div>
+<script src="mock-luci.js"></script>
+<script>
+	fetch('/luci/htdocs/luci-static/resources/view/speedtest/overview.js')
+		.then(function(response) { return response.text(); })
+		.then(function(source) {
+			const factory = new Function('view', 'rpc', 'ui', 'L', 'E', source + '\n//# sourceURL=overview.js');
+			const instance = factory(view, rpc, ui, L, E);
+			document.getElementById('app').append(instance.render());
+			window.__view = instance;
+			window.__ready = true;
+		})
+		.catch(function(err) {
+			document.getElementById('app').textContent = 'load failed: ' + err;
+			window.__ready = 'failed';
+		});
+</script>
+</body>
+</html>

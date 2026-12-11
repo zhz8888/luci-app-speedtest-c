@@ -1,0 +1,13 @@
+{
+	"admin/services/speedtest": {
+		"title": "Speed Test",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "speedtest/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-speedtest" ]
+		}
+	}
+}

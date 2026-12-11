@@ -1,0 +1,17 @@
+{
+	"luci-app-speedtest": {
+		"description": "Grant access to the CAICT speed test backend",
+		"read": {
+			"ubus": {
+				"speedtest": [ "status" ]
+			},
+			"uci": [ "speedtest" ]
+		},
+		"write": {
+			"ubus": {
+				"speedtest": [ "start", "stop", "backend" ]
+			},
+			"uci": [ "speedtest" ]
+		}
+	}
+}
