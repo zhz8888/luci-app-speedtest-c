@@ -1,5 +1,6 @@
 name: Release
 
+# These actions use the Node 24 runtime; self-hosted runners need v2.329.0+.
 # Build the OpenWrt packages for every supported SDK and attach them to a
 # GitHub release. Pushing a v*.*.* tag publishes automatically; a manual run can
 # release an existing tag and optionally keep the release as a draft.
@@ -39,7 +40,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - name: Check out the release tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
           fetch-depth: 1
@@ -81,7 +82,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Create draft release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.TAG }}
           name: ${{ env.TAG }}
@@ -114,7 +115,7 @@ jobs:
             luci_branch: "openwrt-24.10"
     steps:
       - name: Check out the release tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.create-release.outputs.tag }}
 
@@ -208,7 +209,7 @@ jobs:
           sha256sum "${asset}.zip" > "${asset}.zip.sha256"
 
       - name: Upload release assets
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.create-release.outputs.tag }}
           draft: true

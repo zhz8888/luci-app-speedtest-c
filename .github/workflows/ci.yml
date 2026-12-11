@@ -1,5 +1,6 @@
 name: CI
 
+# These actions use the Node 24 runtime; self-hosted runners need v2.329.0+.
 # Native tests, sanitizers, TLS and OpenWrt SDK package builds.
 # Runs on every branch, every PR and manual dispatch.
 "on":
@@ -21,11 +22,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Install gettext
         run: sudo apt-get update && sudo apt-get install -y gettext
@@ -61,7 +62,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build and unit tests
         run: make -f Makefile.dev asan
@@ -78,7 +79,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install mbedTLS
         run: |
@@ -109,7 +110,7 @@ jobs:
           - release: "24.10.0"
             luci_branch: "openwrt-24.10"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Free disk space
         # SDK builds are large; reclaim runner space.
@@ -185,7 +186,7 @@ jobs:
 
       - name: Upload packages
         # Publish the ipk/apk artifacts for inspection.
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: openwrt-${{ matrix.release }}-packages
           path: |
