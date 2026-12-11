@@ -8,9 +8,19 @@ make -f Makefile.dev integration   # mock 节点端到端
 make -f Makefile.dev test-all      # 两者
 make -f Makefile.dev asan          # ASan + UBSan 单元测试
 make -f Makefile.dev size          # 去符号后的体积门禁
+node --test tests/luci/*.test.cjs   # LuCI 视图与 rpcd 网关回归测试
 ```
 
-测试依赖 Python 3（标准库即可）与 pthread；不需要网络。
+TLS 构建前先清理，避免复用非 TLS 对象文件：
+
+```sh
+make -f Makefile.dev clean
+make -f Makefile.dev TLS=1
+make -f Makefile.dev test TLS=1
+make -f Makefile.dev integration TLS=1
+```
+
+测试依赖 Python 3（标准库即可）与 pthread；不需要外网。
 
 ## 2. 单元测试（`tests/unit_tests.c`）
 
@@ -109,26 +119,177 @@ python3 tests/integration.py --binary build/speedtestd
 
 `.github/workflows/ci.yml`：
 
-- `native`：静态检查（JS/JSON/shell/Python）、`-Werror` 构建、单元、端到端、体积门禁
+- `native`：静态检查（JS/JSON/shell/Python）、LuCI/rpcd 回归测试、`-Werror` 构建、单元、端到端、体积门禁
 - `sanitizers`：ASan + UBSan 构建、单元、端到端（`detect_leaks=1`）
 - `tls`：安装 `libmbedtls-dev` 后 `TLS=1` 构建、单元、端到端，覆盖 mbedTLS 分支
-- `openwrt`：23.05.5 / 24.10.0 x86_64 SDK，构建 `speedtestd` 与 `luci-app-speedtest`，上传 ipk/apk
+- `openwrt`：23.05.5 / 24.10.0 x86_64 SDK，构建 `speedtestd`、`luci-app-speedtest` 与简体中文翻译包，上传 ipk/apk
+
+截至 2026-12-11，`native`、`sanitizers` 与 `tls` 已通过；OpenWrt SDK job 在编译前的 SDK 下载或 LuCI feed 配置阶段失败，因此软件包产物尚未验证。
 
 ## 7. 尚未覆盖
 
 | 项目 | 说明 |
 | --- | --- |
-| OpenWrt SDK 构建 | CI 已配置 x86_64 的 23.05.5/24.10.0 构建；本机未实际执行 |
+| OpenWrt SDK 构建 | CI 已配置 x86_64 的 23.05.5/24.10.0 构建；最新运行在编译前失败，本机未实际执行 SDK 构建 |
 | 真机/真实节点 | 未对 CAICT 生产节点跑精度对比（目标 ±5% / ping ±2 ms） |
-| TLS 实际握手 | 本机无 mbedTLS 头文件；CI 会编译并跑 TLS 构建的集成测试，但未做真实 CA 握手 |
+| TLS 实际握手 | TLS 构建与 mock 集成测试已通过；未做真实 CA 握手 |
 | ICMP / speedtest.net | 未实现 |
 | 24 h soak / MIPS 性能 | 未执行 |
 | 与 Go 的差分字节统计 | 仅 token 固定向量对齐；字节统计由 mock 语义验证 |
 
-这些是发布前需要补的验收项，已在 README 与本文中明确。
+这些是发布前需要补的验收项，部分已在 README 限制中说明，完整清单以本文为准。
 
 ## 8. 增加测试
 
 - 纯函数/解析器：加 `tests/unit_tests.c` 用例；固定向量优先。
 - 协议行为：优先扩展 `tests/mock_node.py` 的开关（如延迟、断流、chunked），再在 `tests/integration.py` 加场景。
 - 新阶段/新后端：先在 mock 里实现最小响应，再写 C 侧，最后补差分断言。
+
+---
+
+# Testing Guide
+
+## 1. Quick Commands
+
+```sh
+make -f Makefile.dev test          # unit tests
+make -f Makefile.dev integration   # mock-node end-to-end tests
+make -f Makefile.dev test-all      # both
+make -f Makefile.dev asan          # ASan + UBSan unit tests
+make -f Makefile.dev size          # stripped-size gate
+node --test tests/luci/*.test.cjs   # LuCI view and rpcd gateway regressions
+```
+
+Clean before a TLS build so non-TLS object files are not reused:
+
+```sh
+make -f Makefile.dev clean
+make -f Makefile.dev TLS=1
+make -f Makefile.dev test TLS=1
+make -f Makefile.dev integration TLS=1
+```
+
+Tests require Python 3 (standard library only) and pthread; no external network access is required.
+
+## 2. Unit Tests (`tests/unit_tests.c`)
+
+| Case | Assertions |
+| --- | --- |
+| MD5 | Fixed digests for the empty string, `abc`, and `The quick brown fox...`. |
+| token | `iphone / TS0123456789ABCDEF / 1700000000 / 500` → `d70ffad3a2a8c761f2a2d055de1fdbf4` |
+| URL | Base/node/query/IPv6/fragment parsing; rejects userinfo, ports 0/70000, underscore hosts, and ftp. |
+| URL normalization | `https://host:8443/dataServer/x?y=1` → `https://host:8443` |
+| QueryEscape | Space becomes `+`; `&` and `/` are percent-encoded. |
+| JSON | Arrays/objects, numeric and string fields, `\u4e2d\u6587`, malformed input rejection. |
+| Welford | Window size 100; 300 constant samples trigger stability; EWMA converges to 100. |
+| ping statistics | Mean/min/max/jitter; a failed sample produces 50% loss. |
+| State file | Atomic output parses correctly; `phase` and `isp` fields are correct. |
+| Paths | `dirname` and host validation. |
+
+Run:
+
+```sh
+make -f Makefile.dev test
+# all unit tests passed
+```
+
+## 3. Integration Tests (`tests/integration.py` + `tests/mock_node.py`)
+
+The mock acts as both control plane and node:
+
+- `getIpLocSP.php`: returns `1.2.3.4|["中国","北京","北京","朝阳","电信"]|1|电信|100000`.
+- `mobilematch_many.php`: returns a node pointing at its own port.
+- `dovalid`: validates the token byte by byte, issues a UUID, and handles POST release.
+- `File(1G).dl`: returns a 4 MiB body for a valid session and 403 for an invalid one.
+- `doAnalsLoad.do`: reads `Content-Length`, parses multipart payload bytes, counts them, and returns 200.
+- `/mock/stats`: counts issued/released sessions, confirmed upload bytes, download requests, and bad tokens.
+
+| Scenario | Operation | Key Assertions |
+| --- | --- | --- |
+| Complete run | 2 s, 2 threads | Exit 0; `DONE`; download/upload/ping > 0; `ip=1.2.3.4`; `sponsor=电信`; issued≥2, released≥2; bad tokens=0; upload bytes>0. |
+| Chunked control plane | mock `--chunked-control` | Both control-plane responses use chunked encoding and the test still completes. |
+| Custom node | `--custom-url 127.0.0.1:port --no-upload` | Completes without the control plane; at least one session is issued. |
+| Cancellation | SIGTERM during a 30 s run | Exit 1; `IDLE`; session released. |
+| Busy lock | Start a second instance with the same state path | The second instance exits 3. |
+| Node rejection | mock `--reject` | Exit 1; `FAILED`; `failed_phase=DOWNLOAD`; error contains “rejected”. |
+| Confirmed upload rate | mock `--upload-mode mixed` | Only the first 4 KiB request returns 2xx; still `DONE`, but upload rate is below 1 Mbps. |
+| 403 after confirmed data | mock `--upload-mode fatal` | First request returns 2xx, later requests return 403; exit 1; `FAILED`; `failed_phase=UPLOAD`. |
+| Lock setup failure | State directory cannot be created or lock cannot be opened | Immediate exit 1; error contains directory or lock information. |
+
+Run:
+
+```sh
+make -f Makefile.dev integration
+# all integration tests passed
+```
+
+Run one scenario:
+
+```sh
+python3 tests/integration.py --binary build/speedtestd --only 'complete run' --verbose
+```
+
+## 4. LuCI Rendering Harness (`tests/luci/`)
+
+The harness loads the real view in a normal browser with mocked `L/E/rpc/ui/view`, without requiring a router. Automated regressions load the real view and rpcd plugin directly:
+
+```sh
+node --test tests/luci/*.test.cjs
+python -m http.server 8765 --bind 127.0.0.1   # repository root
+# Open http://127.0.0.1:8765/tests/luci/index.html
+```
+
+Verified behavior:
+
+- No JS runtime errors, except a favicon 404.
+- Clicking “Start” advances through CONNECTING → PING → DOWNLOAD → UPLOAD → DONE.
+- During DOWNLOAD, the gauge arc, ticks, needle, live readout, and progress bar are visible; the needle moves with speed.
+- DONE shows download, upload, and latency.
+- The backend sheet shows the CAICT backend; speedtest.net is marked unsupported.
+- FAILED shows an error bar, and GO can retry.
+- A stop button appears while running and calls `speedtest.stop`.
+- rpcd start failures return an error and preserve the previous result; stale-state repair does not overwrite a concurrently completed DONE.
+
+Note: `hidden` is an HTMLElement property, while SVG `<g>` needs explicit attribute addition/removal. The harness exposed this issue and it has been fixed.
+
+## 5. ASan / UBSan
+
+```sh
+make -f Makefile.dev asan
+```
+
+This cleans the build, compiles with `-fsanitize=address,undefined -fno-omit-frame-pointer`, runs unit tests, and leaves an instrumented `build/speedtestd`. To run end-to-end tests afterward:
+
+```sh
+python3 tests/integration.py --binary build/speedtestd
+```
+
+## 6. CI
+
+`.github/workflows/ci.yml`:
+
+- `native`: static checks (JS/JSON/shell/Python), LuCI/rpcd regression tests, `-Werror` build, unit tests, end-to-end tests, size gate.
+- `sanitizers`: ASan + UBSan build, unit tests, end-to-end tests with `detect_leaks=1`.
+- `tls`: installs `libmbedtls-dev`, builds with `TLS=1`, and runs unit and end-to-end tests to cover the mbedTLS branch.
+- `openwrt`: 23.05.5 / 24.10.0 x86_64 SDKs, builds `speedtestd`, `luci-app-speedtest`, and the Simplified Chinese translation package, uploads ipk/apk artifacts.
+
+As of 2026-12-11, `native`, `sanitizers`, and `tls` pass. The OpenWrt SDK jobs fail before compilation during SDK download or LuCI feed setup, so package artifacts remain unverified.
+
+## 7. Not Yet Covered
+
+| Item | Description |
+| --- | --- |
+| OpenWrt SDK build | CI is configured for x86_64 23.05.5/24.10.0; the latest run fails before compilation, and no local SDK build has been executed. |
+| Physical router / real nodes | No accuracy comparison against production CAICT nodes yet (target ±5% / ping ±2 ms). |
+| Real TLS handshake | TLS builds and mock integration tests pass; no real CA handshake has been performed. |
+| ICMP / speedtest.net | Not implemented. |
+| 24 h soak / MIPS performance | Not executed. |
+| Differential byte accounting against Go | Only the token fixed vector is aligned; byte accounting is validated by mock semantics. |
+
+These are pre-release acceptance items. Some are summarized in the README limitations; this document contains the complete list.
+
+## 8. Adding Tests
+
+- Pure functions/parsers: add cases to `tests/unit_tests.c`, preferring fixed vectors.
+- Protocol behavior: extend `tests/mock_node.py` switches first (for example latency, disconnects, or chunked responses), then add scenarios to `tests/integration.py`.
+- New phases/backends: implement the minimal mock response first, then the C side, and finally add differential assertions.

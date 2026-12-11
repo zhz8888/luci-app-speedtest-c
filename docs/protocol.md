@@ -187,7 +187,7 @@ Content-Type: application/octet-stream
 
 ### 5.3 worker 自适应
 
-- 起始 active = 1，上限 = `--threads`（0 时 CPU 核数，上限 8/16）。
+- 起始 active = 1，上限 = `--threads`（0 时 CPU 核数，上限 8/16），按第 5.3 节逐步增加。
 - 每秒用 `confirmed` 增量计算速率：
   - `best=0` 或 `rate > best*1.05`：`best=rate`，active +1（未到上限）。
   - `active>1 && (rate < best*0.85 || backlog > active*2 MiB)`：按比例回退，公式与 Go `reducedUploadWorkerCount` 相同：
@@ -210,7 +210,7 @@ Content-Type: application/octet-stream
 
 ## 7. 状态与 ubus
 
-状态文件与 ubus 字段见 README。C 进程只写 `/tmp/speedtest/state.json`；ucode 插件读取并把“阶段运行中但 `/proc/<pid>/comm` 不是 speedtestd”补成 `FAILED`。修复前会重读状态，只有快照未变化时才通过独立临时文件原子写回，避免覆盖并发完成的最终结果。
+状态文件字段见 [`configuration.md`](configuration.md)，ubus 方法见 [`luci.md`](luci.md)。C 进程只写 `/tmp/speedtest/state.json`；ucode 插件读取并把“阶段运行中但 `/proc/<pid>/comm` 不是 speedtestd”补成 `FAILED`。修复前会重读状态，只有快照未变化时才通过独立临时文件原子写回，避免覆盖并发完成的最终结果。
 
 ## 8. 错误映射
 
@@ -237,7 +237,7 @@ Content-Type: application/octet-stream
 | 下载 chunked | Go 解码 | 数据面按原始字节计数（真实节点用 Content-Length） |
 | 403 | worker 退出，阶段等窗口结束 | 立即 fatal，快速失败 |
 | dovalid `2` | 返回错误 | 重试一次 |
-| 上传 worker 初始值 | min(workerLimit, NumCPU) | 1（按方案 5.5 逐步增加） |
+| 上传 worker 初始值 | min(workerLimit, NumCPU) | 1（按第 5.3 节逐步增加） |
 | 节点表故障转移 | 内置表回退 | 仅控制面镜像 |
 | 状态接口 | 无 | `/tmp/speedtest/state.json` + ubus |
 
@@ -247,3 +247,255 @@ Content-Type: application/octet-stream
 - 控制面 IP 样例：`192.0.2.10|["中国","辽宁","","","联通"]|2|联通|34447`。
 - mock 节点会逐字节校验 `flag/model/imei/time/bandwidth/token/pkg`，任何不一致返回 `-1-`；集成测试要求 `tokens_bad == 0`。
 - mock 会统计签发/释放次数与上传载荷字节，用来验证会话生命周期与“确认上传”口径。
+
+---
+
+# C CAICT Protocol Implementation
+
+This document records the requests, responses, accounting rules, and error mapping actually used by the C rewrite. The protocol is based on the reference Go implementation (`speedtest/caict/*.go`, `speedtest/request.go`) and device packet captures.
+
+## 1. Control Plane
+
+Default address:
+
+```text
+https://dlcv2.cnspeedtest.cn:8443
+```
+
+Failover order, trying the next base only after a failure and keeping the successful base for the rest of the run:
+
+```text
+https://dlcv2.cnspeedtest.cn:8443
+https://dlc.duoweisoft.com:8096
+http://dlcv2.duoweisoft.com:8088
+```
+
+All control-plane requests:
+
+```text
+GET {base}/dataServer/...
+User-Agent: Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko
+Cache-Control: no-cache
+Accept: */*
+Connection: close
+```
+
+The timeout is 15 s and the response limit is 4 MiB. Small control-plane responses use chunked decoding; download data is not decoded.
+
+### 1.1 IP Lookup
+
+```text
+GET {base}/dataServer/getIpLocSP.php?tag=ios&mac={device}
+```
+
+`mac` is the locally generated device ID. The response is `|`-delimited:
+
+```text
+ip|[country,province,city,district,operator]|operId|operName|cityCode
+```
+
+- At least 4 fields are required, and the first field must be non-empty.
+- The second field is parsed as a JSON string array; if parsing fails, it is treated as one string.
+- If the array has more than 5 items, only the first 5 are kept.
+
+### 1.2 Node List
+
+```text
+GET {base}/dataServer/mobilematch_many.php
+    ?ip={outer_ip}&network=4&province={province}&city={city}
+    &wifioper={operator}&mobileoperid=&ipv6={0|1}
+    &model=iphone&pkg=com.cnspeedtest.globalspeed
+```
+
+- `ipv6=1` when the egress IP contains `:`.
+- The response is a JSON array. Each node uses at least `hostid`, `hostname`, `hostip`, `port`, `pname`, `city` (falling back to `location`), and `oper` (falling back to the lookup operator).
+- After removing `[]`, `hostip` must be a valid IPv4/IPv6 address or hostname; `port` must be 1–65535.
+- Nodes are deduplicated by both `hostid` and `host:port`, keeping at most 1024 entries.
+
+### 1.3 Filtering, Scoring, and Probing
+
+- Filtering: operator/province use substring matching; city matches `city` or `hostname` case-insensitively; keyword matches id/name/province/city/operator/IP.
+- Scoring matches Go: province +1, operator +2, city +4. Results are sorted by descending score with stable original order, keeping the first 20.
+- Each candidate is probed once (HTTP `GET /` or TCP handshake, 4 s timeout). Failures are dropped and the rest are sorted by ascending latency.
+- The first 3 become fallback candidates by default (`--fallback`).
+
+## 2. Token and Device ID
+
+Device ID: `TS` + 16 uppercase hex digits (8 random bytes).
+
+```text
+h1 = md5("model=" + model + "&imei=" + device)
+h2 = md5("stime=" + unixSeconds + "&band=" + bandwidth + "&rand=12345555")
+token = md5(h1_hex_lowercase + h2_hex_lowercase)
+```
+
+- `model=iphone`, `pkg=com.cnspeedtest.globalspeed`, and `bandwidth` defaults to 500.
+- MD5 output is lowercase hexadecimal.
+- Fixed vector, matching Go `caict.ComputeToken`:
+
+```text
+model=iphone
+device=TS0123456789ABCDEF
+time=1700000000
+bandwidth=500
+token=d70ffad3a2a8c761f2a2d055de1fdbf4
+```
+
+Unit tests validate this vector byte by byte.
+
+## 3. Session Issue and Release
+
+### 3.1 Issue
+
+```text
+GET http://{hostip}:{port}/speed/dovalid
+    ?key=&flag=true&bandwidth={bw}&model=iphone&imei={device}
+    &time={unix}&token={token}&pkg=com.cnspeedtest.globalspeed
+```
+
+An empty `key` requests a new session. The timeout is 15 s and the response limit is 4 KiB.
+
+| Response | Meaning | C Implementation |
+| --- | --- | --- |
+| `1-{uuid}` (canonical 8-4-4-4-12) | Success | Save the UUID and this `time`. |
+| `0` / `0-` | Node busy | Try the next candidate. |
+| `2` / `2-` | Retry requested | Retry once after 500 ms. |
+| `-1` / `-1-` | Rejected | Try the next candidate. |
+| Other | Protocol error | Fail and record the error. |
+
+The download `r` parameter reuses the issuance `time`.
+
+### 3.2 Release
+
+```text
+POST http://{hostip}:{port}/speed/dovalid?key={uuid}
+Content-Type: application/x-www-form-urlencoded
+Content-Length: 0
+```
+
+Release is best-effort with an independent 3 s timeout; failures are written only to the debug log. It runs on cancellation, failure, and success paths.
+
+## 4. Download
+
+```text
+GET /speed/File(1G).dl?r={time}&key={uuid} HTTP/1.1
+Accept: */*
+Connection: close
+User-Agent: Mozilla/5.0 (Windows NT 10.0; WOW64) ... Chrome/100.0.4896.60 ...
+Host: {hostip}:{port}
+```
+
+- Each worker loops: open a connection → send a request → read until EOF/window end → close → repeat.
+- Status codes 200–399 are accepted. A 403 immediately sets `fatal` and stops the phase; other 4xx/5xx responses make that worker exit.
+- The body is counted as **raw bytes** without decoding chunked framing; status lines and headers are excluded. Real nodes use `Content-Length`, matching the Go accounting rule.
+- Default worker count: when `--threads` is 0, use the CPU count capped at 8; `--threads` can override it.
+- A 1 s window tracks the peak; sampling runs every 50 ms and state is written every 250 ms.
+- If total bytes are 0 at the end: 403 → `rejected`; another non-200 status → record the HTTP code; otherwise → `no data`.
+
+## 5. Upload
+
+### 5.1 Request
+
+```text
+POST /speed/doAnalsLoad.do HTTP/1.1
+Key: {uuid}
+Content-Type: multipart/form-data;boundary=00content0boundary00
+User-Agent: Dalvik/1.6.0 (Linux; U; Android 4.2.2; GT-I9505 Build/JDQ39)
+Cache-Control: no-cache
+Charset: UTF-8
+Accept: */*
+Content-Length: {prefix + payload + suffix}
+Connection: close
+Host: {hostip}:{port}
+```
+
+Body:
+
+```text
+--00content0boundary00
+Content-Disposition: form-data; name="upload"; filename="SPEED_{random}"
+Content-Type: application/octet-stream
+
+{0xAA repeated payload}
+--00content0boundary00--
+```
+
+- The payload is a shared 64 KiB `0xAA` buffer, sent in chunks according to the request size; no large per-request allocation is made.
+- `payload_sent` is incremented chunk by chunk for bytes handed to the kernel. A request contributes to `confirmed` only after the full body is sent and a 2xx response is received.
+- Failed requests (EPIPE/ECONNRESET/timeout) add no confirmed bytes; the worker continues with the next request. A 403 immediately sets `fatal`.
+- `upload_mbps` in state comes from an EWMA over `confirmed`, matching Go `Confirmed` semantics.
+
+### 5.2 Payload Adaptation
+
+The initial payload is 4 KiB and is adjusted by request duration, matching Go `ObserveUploadRequest`:
+
+| Condition | Next Payload |
+| --- | --- |
+| Request duration < 500 ms | Double, capped at 4 MiB. |
+| Request duration > 2 s | Halve, with a 4 KiB minimum. |
+| Otherwise | Unchanged. |
+
+Concurrent requests read the same size. Growth uses CAS; shrinking only decreases the value.
+
+### 5.3 Worker Adaptation
+
+- Initial active count is 1; the cap is `--threads` (CPU count when 0, capped at 8/16).
+- Every second, the rate is computed from the `confirmed` delta:
+  - `best=0` or `rate > best*1.05`: set `best=rate` and increase active by 1 if below the cap.
+  - `active>1 && (rate < best*0.85 || backlog > active*2 MiB)`: reduce proportionally using the same formula as Go `reducedUploadWorkerCount`:
+    ```text
+    factor = 1
+    if rate < best*0.85: factor = min(factor, rate/best)
+    if backlog > active*2MiB: factor = min(factor, active*2MiB/backlog)
+    target = ceil(active*factor), at least 1 and at least one lower
+    ```
+- `backlog = payload_sent - confirmed`, clamped to 0.
+
+## 6. Latency
+
+- HTTP mode: `GET /`, 10 probes, 200 ms apart, 4 s timeout each; status < 500 counts as success.
+- TCP mode: TCP handshake time.
+- Statistics: mean, min, max, jitter (mean absolute difference between successive successful samples), and loss (failures/attempts).
+- If all probes fail, `ping_ms = -1` and `loss = 100%`.
+
+ICMP is not implemented in the first release.
+
+## 7. State and ubus
+
+State-file fields are documented in [`configuration.md`](configuration.md), and ubus methods in [`luci.md`](luci.md). The C process writes only `/tmp/speedtest/state.json`; the ucode plugin reads it and changes a phase that is still running but whose `/proc/<pid>/comm` is not `speedtestd` to `FAILED`. Before repairing, it rereads the state and writes back atomically through a separate temporary file only when the snapshot is unchanged, avoiding overwriting a concurrently completed final result.
+
+## 8. Error Mapping
+
+| Scenario | Result |
+| --- | --- |
+| dovalid `-1-` / download or upload 403 | `rejected` |
+| dovalid `0` | Try the next node. |
+| dovalid `2` | Retry once, then try the next node if it fails again. |
+| Download with 0 bytes | `no data`, `failed_phase=DOWNLOAD`. |
+| Upload with 0 confirmed bytes | `no data`, preserve the download result, `failed_phase=UPLOAD`. |
+| Control-plane failure | `failed`; the error excludes tokens and URL query strings. |
+| Cancellation | Workers exit, the session is released, state becomes `IDLE`. |
+
+Candidates are switched in latency order only while no bytes have been delivered. After download produces bytes, later failures do not switch nodes.
+
+## 9. Differences from the Go Implementation
+
+| Item | Go Reference | C Version |
+| --- | --- | --- |
+| Built-in 722-node table | Yes | No; control-plane failure is reported directly. |
+| speedtest.net | Unsupported | Unsupported (`backend=speedtest` is rejected). |
+| ICMP | Supported | Not implemented. |
+| Control-plane HTTPS | Go standard library | mbedTLS, `VERIFY_REQUIRED` + SNI. |
+| Chunked download | Decoded | Data plane counts raw bytes; real nodes use Content-Length. |
+| 403 | Worker exits and the phase waits for the window | Immediately fatal; fails fast. |
+| dovalid `2` | Returns an error | Retries once. |
+| Initial upload workers | min(workerLimit, NumCPU) | 1, increased gradually as described in section 5.3. |
+| Node-table failover | Built-in table fallback | Control-plane mirrors only. |
+| State interface | None | `/tmp/speedtest/state.json` + ubus. |
+
+## 10. Fixed Vectors and Tests
+
+- Token: see section 2.
+- Control-plane IP sample: `192.0.2.10|["中国","辽宁","","","联通"]|2|联通|34447`.
+- The mock node validates `flag/model/imei/time/bandwidth/token/pkg` byte by byte and returns `-1-` on any mismatch; integration tests require `tokens_bad == 0`.
+- The mock counts issued/released sessions and uploaded payload bytes to validate session lifecycle and confirmed-upload accounting.
