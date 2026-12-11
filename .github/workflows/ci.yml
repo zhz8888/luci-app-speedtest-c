@@ -102,10 +102,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs: native
-    env:
-      # Ubuntu 26.04 reports uutils install; OpenWrt SDK prereqs expect GNU.
-      # The command itself is compatible, so skip only the version-string gate.
-      CHECK_install: "1"
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -223,6 +219,15 @@ jobs:
           grep -Fqx "$feed_line" feeds.conf
           ./scripts/feeds update luci
           ./scripts/feeds install -a -p luci
+
+      - name: Patch SDK install prerequisite
+        # Ubuntu 26.04's uutils install output is not recognized by the SDK.
+        # Keep the prereq target, but bypass only the version-string probe.
+        working-directory: sdk
+        run: |
+          set -euo pipefail
+          sed -i -E 's#(\$\(TOPDIR\)/staging_dir/host/bin/ginstall|install) --version \| grep [^,]+#true#' include/prereq-build.mk
+          ! grep -q 'install --version | grep' include/prereq-build.mk
 
       - name: Configure
         # Select the backend, UI, and Simplified Chinese translation packages.
