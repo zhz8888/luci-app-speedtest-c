@@ -83,9 +83,10 @@ CI 在每次 push、PR 与手动触发时运行：
 | `native` | JS/JSON/shell/Python 静态检查、LuCI/rpcd 回归测试、`-Werror` 构建、单元测试、端到端测试、体积门禁。 |
 | `sanitizers` | ASan + UBSan 构建、单元测试、带 `detect_leaks=1` 的端到端测试。 |
 | `tls` | 安装 `libmbedtls-dev`，以 `TLS=1` 构建并运行单元与端到端测试。 |
-| `openwrt` | 已配置使用 23.05.5 与 24.10.0 x86_64 SDK 构建后端、LuCI 应用与简体中文翻译包，并上传 ipk/apk 产物。 |
+| `openwrt` | 三个并发 matrix job 分别解析 23.05、24.10、25.12 的最新稳定 x86_64 SDK，构建后端、LuCI 应用与简体中文翻译包，并上传 ipk/apk 产物。 |
+| `summary` | 始终运行，输出每个 OpenWrt 系列解析到的 SDK 版本、成功/失败状态与汇总结果。 |
 
-`openwrt` 依赖 `native` 通过。截至 2026-12-11，`native`、`sanitizers` 与 `tls` 已通过；OpenWrt SDK job 在编译前的 SDK 下载或 LuCI feed 配置阶段失败，因此软件包产物尚未验证。
+`openwrt` 依赖 `native` 通过，三个 SDK job 同时运行且互不取消。更新后的矩阵尚未经过 CI 实际执行，因此软件包产物仍待验证。
 
 更完整的测试覆盖与已知缺口见 [`testing.md`](testing.md)。
 
@@ -202,9 +203,10 @@ CI runs on every push, pull request, and manual dispatch:
 | `native` | JS/JSON/shell/Python static checks, LuCI/rpcd regression tests, `-Werror` build, unit tests, end-to-end tests, size gate. |
 | `sanitizers` | ASan + UBSan build, unit tests, end-to-end tests with `detect_leaks=1`. |
 | `tls` | Installs `libmbedtls-dev`, builds with `TLS=1`, runs unit and end-to-end tests. |
-| `openwrt` | Configured to build the backend, LuCI app, and Simplified Chinese translation package with the 23.05.5 and 24.10.0 x86_64 SDKs and upload ipk/apk artifacts. |
+| `openwrt` | Three concurrent matrix jobs resolve the latest stable x86_64 SDK for 23.05, 24.10, and 25.12, build the backend, LuCI app, and Simplified Chinese translation package, and upload ipk/apk artifacts. |
+| `summary` | Always runs and reports the resolved SDK version, success/failure status, and aggregate result for each OpenWrt series. |
 
-The `openwrt` job depends on `native`. As of 2026-12-11, `native`, `sanitizers`, and `tls` pass, while the OpenWrt SDK jobs fail before compilation during SDK download or LuCI feed setup. Package artifacts therefore remain unverified.
+The `openwrt` job depends on `native`. The three SDK jobs run concurrently without cancelling each other. The updated matrix has not yet been exercised by CI, so package artifacts remain unverified.
 
 See [`testing.md`](testing.md) for fuller test coverage and known gaps.
 

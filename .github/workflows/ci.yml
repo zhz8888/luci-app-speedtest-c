@@ -96,20 +96,24 @@ jobs:
       - name: Integration tests
         run: python3 tests/integration.py --binary build/speedtestd
 
-  # Build the real OpenWrt packages for both supported releases.
+  # Build the real OpenWrt packages against the latest stable SDK in each series.
   openwrt:
-    name: OpenWrt SDK ${{ matrix.release }}
+    name: OpenWrt SDK ${{ matrix.series }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs: native
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        include:
-          - release: "23.05.5"
-            luci_branch: "openwrt-23.05"
-          - release: "24.10.0"
-            luci_branch: "openwrt-24.10"
+        series: [ "23.05", "24.10", "25.12" ]
+    outputs:
+      version_23_05: ${{ steps.result.outputs.version_23_05 }}
+      version_24_10: ${{ steps.result.outputs.version_24_10 }}
+      version_25_12: ${{ steps.result.outputs.version_25_12 }}
+      result_23_05: ${{ steps.result.outputs.result_23_05 }}
+      result_24_10: ${{ steps.result.outputs.result_24_10 }}
+      result_25_12: ${{ steps.result.outputs.result_25_12 }}
     steps:
       - uses: actions/checkout@v7
 
@@ -125,34 +129,78 @@ jobs:
           sudo apt-get install -y build-essential libncurses-dev libssl-dev \
             zlib1g-dev libelf-dev unzip rsync wget git python3 perl gawk gettext zstd
 
-      - name: Download SDK
-        # 23.05 ships .tar.xz; 24.10 switched to .tar.zst.
+      - name: Resolve latest stable SDK
+        id: sdk
+        env:
+          SERIES: ${{ matrix.series }}
         run: |
           set -euo pipefail
-          base="https://downloads.openwrt.org/releases/${{ matrix.release }}/targets/x86/64/"
-          sdk="$(curl -fsSL --retry 3 --retry-delay 2 "$base" \
-            | grep -oE 'openwrt-sdk-[^"]*Linux-x86_64\.tar\.(xz|zst)"' \
-            | head -n1 | tr -d '"')"
-          test -n "$sdk"
-          echo "Downloading $sdk"
-          curl -fsSL --retry 3 --retry-delay 2 "$base$sdk" -o sdk.tar
+          base="https://downloads.openwrt.org/releases"
+          series_re="${SERIES//./\\.}"
+          index="$(curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 "$base/")"
+          version="$(printf '%s\n' "$index" \
+            | sed -nE "s|.*href=\"(${series_re}\.[0-9]+)/\".*|\1|p" \
+            | sort -Vu | tail -n1)"
+          test -n "$version"
+          dir="$base/$version/targets/x86/64/"
+          listing="$(curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 "$dir")"
+          version_re="${version//./\\.}"
+          sdk="$(printf '%s\n' "$listing" \
+            | sed -nE "s#.*href=\"(openwrt-sdk-${version_re}-x86-64_gcc-[0-9.]+_musl\.Linux-x86_64\.tar\.(xz|zst))\".*#\1#p" \
+            | sort -u)"
+          count="$(printf '%s\n' "$sdk" | sed '/^$/d' | wc -l)"
+          test "$count" -eq 1
+          echo "Resolved $SERIES -> $version"
+          echo "SDK: $sdk"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'filename=%s\n' "$sdk" >> "$GITHUB_OUTPUT"
+          printf 'url=%s%s\n' "$dir" "$sdk" >> "$GITHUB_OUTPUT"
+
+      - name: Download and verify SDK
+        env:
+          SDK_URL: ${{ steps.sdk.outputs.url }}
+          SDK_FILE: ${{ steps.sdk.outputs.filename }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/$SDK_FILE"
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 \
+            "$SDK_URL" -o "$archive"
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 \
+            "${SDK_URL%/*}/sha256sums" -o "$RUNNER_TEMP/sha256sums"
+          expected="$(awk -v f="$SDK_FILE" \
+            '$2 == f || $2 == "*" f {print $1}' "$RUNNER_TEMP/sha256sums")"
+          [[ "$expected" =~ ^[0-9a-fA-F]{64}$ ]]
+          printf '%s  %s\n' "$expected" "$archive" | sha256sum -c -
+
+      - name: Extract SDK
+        env:
+          SDK_FILE: ${{ steps.sdk.outputs.filename }}
+        run: |
+          set -euo pipefail
           mkdir -p sdk
-          case "$sdk" in
-            *.tar.zst) tar --zstd -xf sdk.tar -C sdk --strip-components=1 ;;
-            *) tar -xJf sdk.tar -C sdk --strip-components=1 ;;
+          case "$SDK_FILE" in
+            *.tar.zst) tar --zstd -xf "$RUNNER_TEMP/$SDK_FILE" -C sdk --strip-components=1 ;;
+            *.tar.xz) tar -xJf "$RUNNER_TEMP/$SDK_FILE" -C sdk --strip-components=1 ;;
+            *) echo "::error::Unsupported SDK archive: $SDK_FILE"; exit 1 ;;
           esac
           test -f sdk/Makefile
 
       - name: Add packages and pin the LuCI feed
-        # Copy the local packages and pin LuCI to the matching release branch.
         working-directory: sdk
+        env:
+          SERIES: ${{ matrix.series }}
         run: |
           set -euo pipefail
           cp -r ../speedtestd package/
           cp -r ../luci package/
           [ -f feeds.conf ] || cp feeds.conf.default feeds.conf
-          sed -i -E "s#^(src-git luci [^;[:space:]]+).*#\1;${{ matrix.luci_branch }}#" feeds.conf
-          grep -q "^src-git luci .*;${{ matrix.luci_branch }}$" feeds.conf
+          feed_line="src-git luci https://github.com/openwrt/luci.git;openwrt-${SERIES}"
+          if grep -q '^src-git luci ' feeds.conf; then
+            sed -i -E "s#^src-git luci .*#${feed_line}#" feeds.conf
+          else
+            printf '%s\n' "$feed_line" >> feeds.conf
+          fi
+          grep -Fqx "$feed_line" feeds.conf
           ./scripts/feeds update luci
           ./scripts/feeds install -a -p luci
 
@@ -186,10 +234,9 @@ jobs:
                -o -name 'luci-i18n-speedtest-*.apk' \) -print
 
       - name: Upload packages
-        # Publish the ipk/apk artifacts for inspection.
         uses: actions/upload-artifact@v7
         with:
-          name: openwrt-${{ matrix.release }}-packages
+          name: openwrt-${{ matrix.series }}-${{ steps.sdk.outputs.version }}-packages
           path: |
             sdk/bin/packages/**/speedtestd_*.ipk
             sdk/bin/packages/**/speedtestd_*.apk
@@ -199,3 +246,43 @@ jobs:
             sdk/bin/packages/**/luci-i18n-speedtest-*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Record matrix result
+        id: result
+        if: ${{ always() }}
+        env:
+          SERIES: ${{ matrix.series }}
+          JOB_STATUS: ${{ job.status }}
+          SDK_VERSION: ${{ steps.sdk.outputs.version }}
+        run: |
+          key="${SERIES//./_}"
+          printf 'version_%s=%s\n' "$key" "${SDK_VERSION:-unknown}" >> "$GITHUB_OUTPUT"
+          printf 'result_%s=%s\n' "$key" "$JOB_STATUS" >> "$GITHUB_OUTPUT"
+
+  summary:
+    name: OpenWrt SDK summary
+    needs: openwrt
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write job summary
+        env:
+          VERSION_23_05: ${{ needs.openwrt.outputs.version_23_05 }}
+          VERSION_24_10: ${{ needs.openwrt.outputs.version_24_10 }}
+          VERSION_25_12: ${{ needs.openwrt.outputs.version_25_12 }}
+          RESULT_23_05: ${{ needs.openwrt.outputs.result_23_05 }}
+          RESULT_24_10: ${{ needs.openwrt.outputs.result_24_10 }}
+          RESULT_25_12: ${{ needs.openwrt.outputs.result_25_12 }}
+          AGGREGATE: ${{ needs.openwrt.result }}
+        run: |
+          {
+            echo '## OpenWrt SDK test summary'
+            echo
+            echo '| Series | Resolved SDK | Result |'
+            echo '| --- | --- | --- |'
+            printf '| 23.05 | %s | %s |\n' "${VERSION_23_05:-unknown}" "${RESULT_23_05:-missing}"
+            printf '| 24.10 | %s | %s |\n' "${VERSION_24_10:-unknown}" "${RESULT_24_10:-missing}"
+            printf '| 25.12 | %s | %s |\n' "${VERSION_25_12:-unknown}" "${RESULT_25_12:-missing}"
+            echo
+            printf 'Aggregate matrix result: `%s`\n' "$AGGREGATE"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -8,8 +8,6 @@
 [![Release version](https://img.shields.io/github/v/release/zhz8888/luci-app-speedtest-c?include_prereleases&label=release)](https://github.com/zhz8888/luci-app-speedtest-c/releases)
 [![CI status](https://github.com/zhz8888/luci-app-speedtest-c/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zhz8888/luci-app-speedtest-c/actions/workflows/ci.yml)
 
-> **状态：预发布（0.1.0）。** 原生单元测试、mock 端到端测试、LuCI 回归测试、sanitizer 与 mbedTLS 构建均已通过 CI。OpenWrt SDK 打包目前在编译前被 CI 阻塞；CAICT 生产节点精度对比与真机验收也仍待完成。
-
 ## 概述
 
 `speedtestd` 是参考 Go 实现从零重写的 C11 CAICT 测速后端。它通过 CAICT 控制面发现节点、签发 `dovalid` 会话，测量延迟、下载速率与“已确认”的上传速率，并把结果写入 LuCI 读取的状态文件。
@@ -35,7 +33,7 @@ LuCI 通过 ubus、rpcd ucode 与 procd 访问一次性后端，状态统一保�
 
 OpenWrt 运行时：
 
-- OpenWrt 23.05 或 24.10，并已配置 LuCI feed；CI 目标为 23.05.5 与 24.10.0 的 x86_64 版本。
+- OpenWrt 23.05、24.10 或 25.12，并已配置 LuCI feed；CI 会在每个系列中解析最新稳定的 x86_64 SDK。
 - `luci-base`、`rpcd-mod-ucode`、`libmbedtls` 与 `ca-bundle`。
 - 后端为 `speedtestd`，界面为 `luci-app-speedtest`。
 
@@ -97,7 +95,7 @@ UCI 选项、CLI 参数、退出码与状态文件格式见 [`docs/configuration
 
 ## 兼容性
 
-- CI 目标为 OpenWrt 23.05.5 与 24.10.0 的 x86_64 版本；其他版本与架构尚未验证。
+- CI 目标为 OpenWrt 23.05、24.10 与 25.12 的最新稳定 x86_64 版本；其他版本与架构尚未验证。
 - 后端面向 Linux/musl，依赖 C11 原子操作与 pthread。
 - 界面需要 `rpcd-mod-ucode`，不依赖旧版 Lua CBI 运行时。
 

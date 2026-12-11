@@ -8,8 +8,6 @@ English | [简体中文](README.zh-CN.md)
 [![Release version](https://img.shields.io/github/v/release/zhz8888/luci-app-speedtest-c?include_prereleases&label=release)](https://github.com/zhz8888/luci-app-speedtest-c/releases)
 [![CI status](https://github.com/zhz8888/luci-app-speedtest-c/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zhz8888/luci-app-speedtest-c/actions/workflows/ci.yml)
 
-> **Status: pre-release (0.1.0).** Native unit tests, mock end-to-end tests, LuCI regressions, sanitizers, and the mbedTLS build pass in CI. OpenWrt SDK package builds are currently blocked in CI before compilation; production CAICT accuracy comparisons and physical-router validation are also pending.
-
 ## Overview
 
 `speedtestd` is a from-scratch C11 rewrite of the CAICT measurement backend, based on the reference Go implementation. It discovers servers through the CAICT control plane, issues a `dovalid` session, measures latency, download throughput, and confirmed upload throughput, and publishes the result through a state file consumed by LuCI.
@@ -35,7 +33,7 @@ The UI reaches the one-shot backend through ubus, rpcd ucode, and procd. State i
 
 Runtime, on OpenWrt:
 
-- OpenWrt 23.05 or 24.10 with the LuCI feed available; CI targets 23.05.5 and 24.10.0 on x86_64.
+- OpenWrt 23.05, 24.10, or 25.12 with the LuCI feed available; CI resolves the latest stable x86_64 SDK in each series.
 - `luci-base`, `rpcd-mod-ucode`, `libmbedtls`, and `ca-bundle`.
 - `speedtestd` for the backend and `luci-app-speedtest` for the UI.
 
@@ -97,7 +95,7 @@ See [`docs/configuration.md`](docs/configuration.md) for UCI options, CLI flags,
 
 ## Compatibility
 
-- CI targets OpenWrt 23.05.5 and 24.10.0 for x86_64; other releases and architectures are unvalidated.
+- CI targets the latest stable OpenWrt 23.05, 24.10, and 25.12 releases for x86_64; other releases and architectures are unvalidated.
 - The backend targets Linux/musl with C11 atomics and pthreads.
 - The UI requires `rpcd-mod-ucode` and does not use the legacy Lua CBI runtime.
 

@@ -122,15 +122,16 @@ python3 tests/integration.py --binary build/speedtestd
 - `native`：静态检查（JS/JSON/shell/Python）、LuCI/rpcd 回归测试、`-Werror` 构建、单元、端到端、体积门禁
 - `sanitizers`：ASan + UBSan 构建、单元、端到端（`detect_leaks=1`）
 - `tls`：安装 `libmbedtls-dev` 后 `TLS=1` 构建、单元、端到端，覆盖 mbedTLS 分支
-- `openwrt`：23.05.5 / 24.10.0 x86_64 SDK，构建 `speedtestd`、`luci-app-speedtest` 与简体中文翻译包，上传 ipk/apk
+- `openwrt`：三个并发 matrix job 分别解析 23.05、24.10、25.12 的最新稳定 x86_64 SDK，构建 `speedtestd`、`luci-app-speedtest` 与简体中文翻译包，上传 ipk/apk
+- `summary`：始终运行，在 GitHub Step Summary 中返回每个系列的 SDK 版本与测试结果
 
-截至 2026-12-11，`native`、`sanitizers` 与 `tls` 已通过；OpenWrt SDK job 在编译前的 SDK 下载或 LuCI feed 配置阶段失败，因此软件包产物尚未验证。
+`native`、`sanitizers` 与 `tls` 已通过。更新后的 OpenWrt SDK 矩阵尚未经过 CI 实际执行，因此软件包产物仍待验证。
 
 ## 7. 尚未覆盖
 
 | 项目 | 说明 |
 | --- | --- |
-| OpenWrt SDK 构建 | CI 已配置 x86_64 的 23.05.5/24.10.0 构建；最新运行在编译前失败，本机未实际执行 SDK 构建 |
+| OpenWrt SDK 构建 | CI 已配置最新稳定 23.05/24.10/25.12 的三个并发构建；更新后的矩阵尚未执行，本机未实际执行 SDK 构建 |
 | 真机/真实节点 | 未对 CAICT 生产节点跑精度对比（目标 ±5% / ping ±2 ms） |
 | TLS 实际握手 | TLS 构建与 mock 集成测试已通过；未做真实 CA 握手 |
 | ICMP / speedtest.net | 未实现 |
@@ -271,15 +272,16 @@ python3 tests/integration.py --binary build/speedtestd
 - `native`: static checks (JS/JSON/shell/Python), LuCI/rpcd regression tests, `-Werror` build, unit tests, end-to-end tests, size gate.
 - `sanitizers`: ASan + UBSan build, unit tests, end-to-end tests with `detect_leaks=1`.
 - `tls`: installs `libmbedtls-dev`, builds with `TLS=1`, and runs unit and end-to-end tests to cover the mbedTLS branch.
-- `openwrt`: 23.05.5 / 24.10.0 x86_64 SDKs, builds `speedtestd`, `luci-app-speedtest`, and the Simplified Chinese translation package, uploads ipk/apk artifacts.
+- `openwrt`: three concurrent matrix jobs resolve the latest stable x86_64 SDK for 23.05, 24.10, and 25.12, build `speedtestd`, `luci-app-speedtest`, and the Simplified Chinese translation package, and upload ipk/apk artifacts.
+- `summary`: always runs and returns each series' SDK version and test result in the GitHub Step Summary.
 
-As of 2026-12-11, `native`, `sanitizers`, and `tls` pass. The OpenWrt SDK jobs fail before compilation during SDK download or LuCI feed setup, so package artifacts remain unverified.
+`native`, `sanitizers`, and `tls` pass. The updated OpenWrt SDK matrix has not yet been exercised by CI, so package artifacts remain unverified.
 
 ## 7. Not Yet Covered
 
 | Item | Description |
 | --- | --- |
-| OpenWrt SDK build | CI is configured for x86_64 23.05.5/24.10.0; the latest run fails before compilation, and no local SDK build has been executed. |
+| OpenWrt SDK build | CI is configured for three concurrent builds of the latest stable 23.05/24.10/25.12; the updated matrix has not run yet, and no local SDK build has been executed. |
 | Physical router / real nodes | No accuracy comparison against production CAICT nodes yet (target ±5% / ping ±2 ms). |
 | Real TLS handshake | TLS builds and mock integration tests pass; no real CA handshake has been performed. |
 | ICMP / speedtest.net | Not implemented. |
