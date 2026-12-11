@@ -1,83 +1,147 @@
 # speedtestd
 
-CAICT（全球网测）测速后端的 C11 重写，供 OpenWrt 上的 LuCI 使用。目标是替代 Go 二进制、降低安装体积，并避开 OpenWrt 自带 Go 工具链版本过旧的问题。
+A CAICT (Global Speed Test) measurement backend and LuCI application for OpenWrt, written in C11.
 
-方案与背景见参考仓库的 `docs/c_rewrite_plan.md`（本项目的设计依据）。
+English | [简体中文](README.zh-CN.md)
 
-## 组成
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+> **Status: pre-release (0.1.0).** The implementation is covered by unit and mock end-to-end tests, but it has not been validated against production CAICT nodes or on physical routers. Treat it as experimental until the roadmap items below are closed.
+
+## Contents
+
+- [Overview](#overview)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Local build and test](#local-build-and-test)
+- [Usage](#usage)
+- [LuCI interface](#luci-interface)
+- [Configuration](#configuration)
+- [State file](#state-file)
+- [Repository layout](#repository-layout)
+- [Design notes](#design-notes)
+- [Testing and CI](#testing-and-ci)
+- [Limitations and roadmap](#limitations-and-roadmap)
+- [Compatibility](#compatibility)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
+
+## Overview
+
+`speedtestd` is a from-scratch C11 rewrite of the CAICT measurement backend, based on the reference Go implementation. It discovers servers through the CAICT control plane, issues a `dovalid` session, measures latency, download throughput, and confirmed upload throughput, and publishes the result through a state file consumed by LuCI.
+
+The C implementation is aimed at OpenWrt deployments where the Go binary is too large or the available Go toolchain is too old. It has no Go runtime dependency and keeps a small dependency footprint: libc, pthread, and mbedTLS.
+
+The repository ships two OpenWrt packages and can be used as a single feed:
+
+- `speedtestd` — the C11 measurement process, procd init script, UCI defaults, and OpenWrt package.
+- `luci-app-speedtest` — the full-screen LuCI gauge, rpcd ucode gateway, menu entry, ACL, and translations.
+
+## Features
+
+- Control-plane discovery with `getIpLocSP.php` / `mobilematch_many.php` and mirror failover.
+- CAICT token calculation and full `dovalid` issue/release lifecycle.
+- HTTP and TCP latency probing (10 probes, 200 ms apart).
+- Multi-threaded download with raw-body byte accounting and 1 s peak stats.
+- Adaptive multipart upload: 4 KiB–4 MiB payloads, confirmed-byte accounting, and adaptive worker count.
+- 250 ms state sampling, Welford 5 s window plus EWMA, and atomic state-file replacement.
+- `SIGINT` / `SIGTERM` cancellation that stops workers, releases the session, and returns the state to `IDLE`.
+- One-shot procd lifecycle with a single instance per state file (`flock`).
+- `rpcd-mod-ucode` gateway exposing `speedtest.status`, `start`, `stop`, and `backend`.
+- Full-screen LuCI gauge with live rates, latency, jitter, progress, and backend selection.
+- mbedTLS with mandatory certificate and hostname verification plus SNI.
+- English and Simplified Chinese UI.
+
+## Architecture
 
 ```text
-speedtestd/          C11 测量进程 speedtestd、procd 脚本、UCI 默认配置
-luci/                LuCI 表盘视图、CSS、菜单、ACL、rpcd ucode 插件
-tests/               单元测试、mock 节点、端到端测试、LuCI 渲染 harness
-docs/                协议、架构、测试说明
-Makefile.dev         本机构建/测试入口
+┌──────────────────────────────┐
+│ Browser: LuCI view           │  overview.js + speedtest.css
+│ 250 ms busy / 2 s idle poll  │
+└───────────────┬──────────────┘
+                │ ubus JSON-RPC
+┌───────────────▼──────────────┐
+│ rpcd ucode plugin            │  speedtest.status/start/stop/backend
+│ /usr/share/rpcd/ucode/       │  UCI, /proc checks, init calls
+└───────────────┬──────────────┘
+                │ /etc/init.d/speedtest
+┌───────────────▼──────────────┐
+│ procd                        │  one-shot instance
+└───────────────┬──────────────┘
+                │ exec
+┌───────────────▼──────────────┐
+│ speedtestd (C11)             │  control plane / session / transfer
+│ /tmp/speedtest/state.json    │  250 ms sampling, atomic writes
+└──────────────────────────────┘
 ```
 
-两个子目录各自带有 OpenWrt Makefile，可把本仓库整体作为一个 feed 使用。
+A test has a clear start and end, so the backend runs as a one-shot process managed by procd instead of a resident daemon. The C process does not implement ubus; the ucode plugin is the gateway. State and logs stay under `/tmp`, so measurements avoid flash wear.
 
-## 已实现
+See [`docs/architecture.md`](docs/architecture.md) for the module map, thread model, state machine, and security boundaries (document currently in Chinese).
 
-- 控制面 `getIpLocSP.php` / `mobilematch_many.php`，含 `dlcv2` → 厂商镜像的故障转移
-- token 计算、`dovalid` 会话签发/释放，响应 `1-{uuid}` / `0` / `2` / `-1-` 完整映射
-- HTTP 与 TCP 两种延迟探测（10 次、200 ms 间隔、4 s 超时）
-- 多线程下载，按正文原始字节计数，1 s 峰值统计
-- 自适应 multipart 上传：载荷 4 KB–4 MB、按请求耗时缩放，worker 1 逐步增加/回退
-- 上传只统计收到 2xx 的“已确认字节”，与 Go 的 `Confirmed` 语义一致
-- 250 ms 状态采样、Welford/EWMA 与 Go 公式对齐、状态 JSON 原子替换
-- `SIGINT/SIGTERM` 取消：停止 worker、释放会话、状态回到 `IDLE`
-- procd 生命周期、`rpcd-mod-ucode` 的 `speedtest.status/start/stop/backend`、LuCI 全屏表盘
-- mbedTLS 可选编译，强制证书与主机名校验（OpenWrt 包默认启用）
+## Requirements
 
-## 未实现（首版范围外）
+Runtime, on OpenWrt:
 
-- speedtest.net / Ookla 后端（`backend=speedtest` 会被拒绝）
-- ICMP 延迟探测
-- 内置 722 节点表（控制面失败时直接报错）
-- IPv6 优先、源地址绑定、代理、多节点并发测速
-- 历史数据库、图表、定时任务
+- OpenWrt 23.05 or 24.10 with the LuCI feed available.
+- `luci-base`, `rpcd-mod-ucode`, `libmbedtls`, and `ca-bundle`.
+- `speedtestd` for the backend and `luci-app-speedtest` for the UI.
 
-## 本机构建与测试
+Local build and tests:
 
-依赖：C11 编译器、pthread、GNU make、Python 3；TLS 构建还需要 mbedTLS 开发包。
+- A C11 compiler (`gcc` or `clang`), pthread, GNU make, and Python 3.
+- mbedTLS development headers for TLS builds (`libmbedtls-dev` on Debian/Ubuntu).
+- Linux or WSL on Windows; the Makefile and test scripts assume a POSIX shell.
+
+## Quick start
+
+Build the packages from an OpenWrt source tree or SDK:
 
 ```sh
-make -f Makefile.dev            # build/speedtestd，无 TLS
-make -f Makefile.dev test       # 单元测试
-make -f Makefile.dev integration# mock 节点端到端测试
-make -f Makefile.dev test-all   # 两者
-make -f Makefile.dev size       # 去掉调试符号后的体积门禁（≤ 300 KB）
-make -f Makefile.dev TLS=1      # 需要 libmbedtls-dev
-```
-
-Windows 上建议在 WSL（Ubuntu 24.04）中执行；本机验证即使用该方式。
-
-## OpenWrt 打包
-
-仓库布局符合 feed 约定：`speedtestd/` 与 `luci/` 各是一个包。
-
-```sh
-# 在 OpenWrt 源码树或 SDK 中
+# From the OpenWrt tree, add this repository as a local feed.
 echo "src-link speedtest-c /path/to/luci-app-speedtest-c" >> feeds.conf
+./scripts/feeds update luci
 ./scripts/feeds update speedtest-c
 ./scripts/feeds install -a -p speedtest-c
 
-make menuconfig     # Network -> speedtestd
-                    # LuCI -> Applications -> luci-app-speedtest
-make package/speedtestd/compile V=s
-make package/luci/compile V=s
+make menuconfig
+#   Network -> speedtestd
+#   LuCI -> Applications -> luci-app-speedtest
+
+make package/feeds/speedtest-c/speedtestd/compile V=s
+make package/feeds/speedtest-c/luci/compile V=s
 ```
 
-依赖关系：
+Package dependencies:
 
-- `speedtestd`：`+libmbedtls +ca-bundle`（OpenWrt 的 `libmbedtls` 包同时提供 mbedtls/x509/crypto 三个库）
-- `luci-app-speedtest`：`+luci-base +rpcd-mod-ucode +speedtestd`
+- `speedtestd`: `+libmbedtls +ca-bundle`.
+- `luci-app-speedtest`: `+luci-base +rpcd-mod-ucode +speedtestd`.
 
-`luci-app-speedtest` 使用 `luci.mk`，需要 LuCI feed（SDK 中先 `./scripts/feeds update luci`）。
+`luci-app-speedtest` uses `luci.mk`, so the LuCI feed must be updated and installed first.
 
-## 运行
+## Local build and test
 
-CLI：
+The native build does not require OpenWrt:
+
+```sh
+make -f Makefile.dev            # build/speedtestd without TLS
+make -f Makefile.dev TLS=1      # requires mbedTLS development headers
+make -f Makefile.dev test       # unit tests
+make -f Makefile.dev integration# mock-node end-to-end suite
+make -f Makefile.dev test-all   # unit + end-to-end
+make -f Makefile.dev asan       # ASan + UBSan build and unit tests
+make -f Makefile.dev size       # stripped-size gate (<= 300 KB)
+```
+
+The integration suite starts a local mock control plane and node; it needs Python 3 but no network access.
+
+## Usage
+
+Run the backend directly:
 
 ```sh
 speedtestd --control-url https://dlcv2.cnspeedtest.cn:8443 \
@@ -86,7 +150,7 @@ speedtestd --control-url https://dlcv2.cnspeedtest.cn:8443 \
            --duration 10 --threads 0 --bandwidth 500
 ```
 
-UCI（`/etc/config/speedtest`）：
+UCI configuration (`/etc/config/speedtest`):
 
 ```uci
 config settings 'settings'
@@ -105,23 +169,85 @@ config settings 'settings'
 	option ca_file '/etc/ssl/certs/ca-certificates.crt'
 ```
 
+Start and stop the service:
+
 ```sh
 /etc/init.d/speedtest start
 /etc/init.d/speedtest stop
 ```
 
-常用调试参数：
+Common debugging flags:
 
-- `--custom-url 127.0.0.1:8080`：跳过控制面，直接测一个节点（仅 http）
-- `--server <hostid>`：指定控制面返回的节点
-- `--no-download` / `--no-upload`：跳过某一方向
-- `--verbose`：调试日志（不会打印 token/IMEI）
+- `--custom-url host:port` — skip the control plane and measure one node (HTTP only).
+- `--server <hostid>` — select a specific CAICT server.
+- `--no-download` / `--no-upload` — skip one direction.
+- `--verbose` — debug logging; tokens and device identifiers are still omitted.
 
-退出码：`0` 成功，`1` 失败/取消，`2` 参数错误，`3` 已有实例在运行。
+Exit codes:
 
-## 状态文件
+| Code | Meaning |
+| --- | --- |
+| `0` | Measurement completed and `DONE` was written. |
+| `1` | Measurement failed or was cancelled. |
+| `2` | Invalid command-line arguments. |
+| `3` | Another instance already holds the state-file lock. |
 
-`/tmp/speedtest/state.json`（目录 `0700`、文件 `0600`，每次用 `*.tmp` + `rename()` 原子替换）：
+## LuCI interface
+
+Open `Services → Speed Test` (`admin/services/speedtest`). The view is self-contained and fixed to the full screen. It polls `speedtest.status` every 250 ms while a test is running and every 2 s while idle, shows the live gauge and progress, and offers a backend sheet.
+
+The UI follows the LuCI language. English is built in; Simplified Chinese comes from the `luci-i18n-speedtest-zh-cn` package, which is normally installed together with the Chinese LuCI language pack.
+
+ubus methods:
+
+| Method | Arguments | Result |
+| --- | --- | --- |
+| `speedtest.status` | — | State object plus an `installed` flag. |
+| `speedtest.start` | `backend` (optional) | `{ ok: true }` or `{ ok: false, error }`. |
+| `speedtest.stop` | — | `{ ok: true }`. |
+| `speedtest.backend` | `backend` | `{ ok: true }`; only `global` is available. |
+
+When `status` sees a running phase whose PID is no longer `speedtestd`, it repairs the state to `FAILED` and records `failed_phase`.
+
+The ACL grants logged-in users these four methods and read/write access to the `speedtest` UCI configuration.
+
+## Configuration
+
+Options shared by UCI and the command line:
+
+| UCI option | CLI flag | Default | Notes |
+| --- | --- | --- | --- |
+| `backend` | `--backend` | `global` | Only `global` is implemented. |
+| `duration` | `--duration` | `10` | Measurement window per direction, in seconds. |
+| `threads` | `--threads` | `0` | `0` = auto: CPU count, capped at 8 for download and 16 for upload. |
+| `bandwidth` | `--bandwidth` | `500` | Bandwidth hint sent to `dovalid`, in Mbps. |
+| `fallback` | `--fallback` | `3` | Number of candidates to try in latency order. |
+| `ping_mode` | `--ping-mode` | `http` | `http` or `tcp`. |
+| `province` | `--province` | empty | Province filter. |
+| `city` | `--city` | empty | City filter. |
+| `operator` | `--operator` | empty | Operator filter, e.g. `电信`, `联通`, `移动`. |
+| `keyword` | `--keyword` | empty | Server search keyword. |
+| `server` | `--server` | empty | Specific CAICT `hostid`. |
+| `custom_url` | `--custom-url` | empty | One node as `host:port` or URL; HTTP only. |
+| `ca_file` | `--ca-file` | `/etc/ssl/certs/ca-certificates.crt` | CA bundle for TLS verification. |
+
+Command-line-only options:
+
+| Option | Default | Notes |
+| --- | --- | --- |
+| `--state PATH` | `/tmp/speedtest/state.json` | State file and lock path. |
+| `--log PATH` | `/tmp/speedtest/run.log` | Empty value logs to stderr. |
+| `--control-url URL` | CAICT `dlcv2` endpoint | Control-plane base URL. |
+| `--device ID` | generated | Fixed device identifier (`TS` + 16 hex digits). |
+| `--no-download` | off | Skip the download phase. |
+| `--no-upload` | off | Skip the upload phase. |
+| `--verbose` | off | Verbose logging. |
+| `-h`, `--help` | — | Show help. |
+| `-V`, `--version` | — | Show the version. |
+
+## State file
+
+`/tmp/speedtest/state.json` is written atomically (`*.tmp` then `rename()`), with a `0700` directory and a `0600` file. The LuCI view and the ubus gateway read the same file.
 
 ```json
 {
@@ -146,58 +272,96 @@ config settings 'settings'
 }
 ```
 
-阶段：`IDLE → CONNECTING → PING → DOWNLOAD → UPLOAD → DONE`，任意阶段可进入 `FAILED`；取消回到 `IDLE`。
+Phases: `IDLE → CONNECTING → PING → DOWNLOAD → UPLOAD → DONE`. Any running phase can enter `FAILED`; cancellation returns to `IDLE`.
 
-## ubus 接口
+## Repository layout
 
-| 方法 | 参数 | 结果 |
-| --- | --- | --- |
-| `speedtest.status` | — | 状态对象，额外带 `installed` |
-| `speedtest.start` | `backend`（可选） | `{ ok: true }` 或 `{ ok: false, error }` |
-| `speedtest.stop` | — | `{ ok: true }` |
-| `speedtest.backend` | `backend` | `{ ok: true }`；仅 `global` 可用 |
-
-`status` 发现“阶段仍在运行但 PID 已不是 speedtestd”时，会把状态补成 `FAILED` 并写入 `failed_phase`。
-
-ACL 只授予登录用户这四个方法与 `speedtest` UCI 配置的访问权。
-
-## 设计说明
-
-- 自写 HTTP/1.1 客户端，避免 libcurl；控制面小响应会解 chunked，下载路径只按原始正文计数
-- TLS 使用 mbedTLS，`VERIFY_REQUIRED` + SNI，CA 默认 `/etc/ssl/certs/ca-certificates.crt`
-- 一次性进程 + procd，不做常驻 daemon；C 进程不实现 ubus，由 ucode 插件做网关
-- 上传 worker 从 1 开始，按确认速率提升；每个请求的载荷随耗时 500 ms/2 s 阈值翻倍或减半
-- 最终速率使用与 Go 相同的 Welford 5 s 窗口 + EWMA（50 ms 采样）
-
-更细的协议与模块说明见 [`docs/protocol.md`](docs/protocol.md) 与 [`docs/architecture.md`](docs/architecture.md)。
-
-## 测试
-
-```sh
-make -f Makefile.dev test          # MD5/token/URL/JSON/Welford/状态文件
-make -f Makefile.dev integration   # 完整测速、chunked、custom、取消、busy、拒绝
-make -f Makefile.dev asan          # ASan + UBSan 单元测试
+```text
+speedtestd/            C11 backend, procd script, UCI defaults, OpenWrt Makefile
+luci/                  LuCI view, CSS, menu, ACL, rpcd ucode plugin, translations
+tests/                 Unit tests, mock node, integration suite, LuCI harness
+docs/                  Protocol, architecture, and testing documents
+Makefile.dev           Native build and test entry point
+.github/workflows/     CI: native, sanitizers, TLS, OpenWrt SDK builds
 ```
 
-测试覆盖与未覆盖项见 [`docs/testing.md`](docs/testing.md)。
+## Design notes
 
-## CI
+- Self-contained HTTP/1.1, JSON, and MD5 implementations; no libcurl or json-c dependency.
+- One-shot process plus procd; the C side does not implement ubus.
+- TLS is always verified (`VERIFY_REQUIRED`) with SNI. There is no insecure mode, and a missing CA fails at startup.
+- A 403 during download or upload fails fast instead of waiting for the measurement window to expire.
+- Upload throughput counts only payloads acknowledged with a 2xx response, matching the Go `Confirmed` semantics.
+- Logs omit tokens, device identifiers, and full query strings; state and logs live under `/tmp`.
+- One instance per state file, enforced with a non-blocking `flock`.
+- The stripped binary must stay within a 300 KB budget.
 
-`.github/workflows/ci.yml` 在每次 push、PR 和手动触发时运行：
+## Testing and CI
 
-| Job | 内容 |
+Native checks:
+
+```sh
+make -f Makefile.dev test          # MD5, token, URL, JSON, Welford, state file
+make -f Makefile.dev integration   # complete run, chunked, custom URL, cancel, busy, reject
+make -f Makefile.dev asan          # ASan + UBSan unit tests
+```
+
+CI runs on every push, pull request, and manual dispatch:
+
+| Job | Contents |
 | --- | --- |
-| `native` | JS/JSON/shell/Python 静态检查、`-Werror` 构建、单元、端到端、体积门禁 |
-| `sanitizers` | ASan + UBSan 构建、单元、端到端（`detect_leaks=1`） |
-| `tls` | 安装 `libmbedtls-dev`，`TLS=1` 构建、单元、端到端 |
-| `openwrt` | 23.05.5 / 24.10.0 x86_64 SDK 构建两个包，上传 ipk/apk |
+| `native` | JS/JSON/shell/Python static checks, `-Werror` build, unit tests, end-to-end tests, size gate. |
+| `sanitizers` | ASan + UBSan build, unit tests, end-to-end tests with `detect_leaks=1`. |
+| `tls` | Installs `libmbedtls-dev`, builds with `TLS=1`, runs unit and end-to-end tests. |
+| `openwrt` | Builds both packages with the 23.05.5 and 24.10.0 x86_64 SDKs and uploads ipk/apk artifacts. |
 
-`openwrt` 依赖 `native` 通过；首次运行需下载 SDK 与 LuCI feed，通常 10–30 分钟。产物以 `openwrt-<release>-packages` 上传，保留 14 天。
+The `openwrt` job depends on `native`. It downloads the SDK and LuCI feed, so a first run usually takes 10–30 minutes.
 
-## 与 Go 版本的关系
+Test coverage and known gaps are documented in [`docs/testing.md`](docs/testing.md) (document currently in Chinese).
 
-Go 实现保留为参考与回滚路径。C 版是 OpenWrt 专用后端，两者共享协议文档与测试向量；差异（无内置节点表、无 ICMP、403 快速失败等）记录在协议文档的“与 Go 的差异”一节。
+## Limitations and roadmap
 
-## 许可
+- No accuracy comparison against production CAICT nodes, no physical-router validation, and no 24-hour soak test yet.
+- No ICMP latency probing; only HTTP and TCP are available.
+- No speedtest.net / Ookla backend; `backend=speedtest` is rejected.
+- No built-in 722-node table; discovery requires a reachable control plane.
+- No IPv6 preference, source-address binding, proxy support, or concurrent multi-server measurement.
+- No history database, charts, or scheduled tests.
+- The LuCI view and state format target the current 0.1 schema.
 
-MIT，见 [`LICENSE`](LICENSE)。
+## Compatibility
+
+- CI builds OpenWrt 23.05.5 and 24.10.0 for x86_64; other OpenWrt releases and architectures have not been validated.
+- The backend targets Linux/musl with C11 atomics and pthreads.
+- The UI is a LuCI JavaScript view and requires `rpcd-mod-ucode`; it does not use the legacy Lua CBI runtime.
+
+## Documentation
+
+- [`docs/protocol.md`](docs/protocol.md) — control plane, token, session, transfer, and error mapping (Chinese).
+- [`docs/architecture.md`](docs/architecture.md) — module responsibilities, threads, state machine, and security (Chinese).
+- [`docs/testing.md`](docs/testing.md) — unit, integration, harness, and CI coverage (Chinese).
+- `speedtestd --help` — complete command-line reference.
+
+## Contributing
+
+Issues and pull requests are welcome. Keep a change focused, and run the checks that cover it before submitting:
+
+```sh
+make -f Makefile.dev test-all
+node --check luci/htdocs/luci-static/resources/view/speedtest/overview.js
+msgfmt --check luci/po/zh_Hans/luci-app-speedtest.po
+```
+
+When behavior or protocol handling changes, update the matching document under `docs/`. Do not commit build outputs, logs, or generated packages.
+
+## Security
+
+- TLS connections use `VERIFY_REQUIRED` and SNI; the CA defaults to `/etc/ssl/certs/ca-certificates.crt`.
+- Tokens, device identifiers, and full `dovalid` query strings are never written to logs.
+- The state directory is `0700`, the state file is `0600`, and the file is replaced atomically.
+- The rpcd plugin exposes only the four `speedtest.*` methods, and the ACL limits them to logged-in users.
+- Please do not include tokens, device identifiers, or captured session URLs in public issue reports. Report security-sensitive findings to the maintainer privately.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).
