@@ -222,12 +222,29 @@ jobs:
 
       - name: Patch SDK install prerequisite
         # Ubuntu 26.04's uutils install output is not recognized by the SDK.
-        # Keep the prereq target, but bypass only the version-string probe.
+        # Keep the real install binary, but replace only the strict version probe.
         working-directory: sdk
         run: |
           set -euo pipefail
-          sed -i -E 's#(\$\(TOPDIR\)/staging_dir/host/bin/ginstall|install) --version \| grep [^,]+#true#' include/prereq-build.mk
-          ! grep -q 'install --version | grep' include/prereq-build.mk
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("include/prereq-build.mk")
+          text = path.read_text()
+          pattern = re.compile(
+              r"\$\(eval \$\(call SetupHostCommand,install,.*?\n\n", re.S
+          )
+          replacement = (
+              "$(eval $(call SetupHostCommand,install,Please install 'install', "
+              + "\\" + "\n" + "\tinstall --help >/dev/null))\n\n"
+          )
+          new, count = pattern.subn(replacement, text, count=1)
+          if count != 1:
+              raise SystemExit("install prerequisite block not found")
+          path.write_text(new)
+          PY
+          grep -q "install --help >/dev/null" include/prereq-build.mk
 
       - name: Configure
         # Select the backend, UI, and Simplified Chinese translation packages.
