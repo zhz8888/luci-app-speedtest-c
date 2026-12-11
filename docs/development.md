@@ -50,10 +50,16 @@ make -f Makefile.dev integration TLS=1
 
 ## 4. OpenWrt SDK 构建
 
-README 提供了 OpenWrt 源码树的 feed 构建方式。SDK 构建可在 SDK 根目录执行：
+README 提供了 OpenWrt 源码树的 feed 构建方式。SDK 未包含完整核心包树，因此先在 SDK 根目录补充对应分支的 `package/`：
 
 ```sh
-# 确认 feeds.conf 中 LuCI feed 指向与 SDK 版本匹配的分支。
+# 将 openwrt-24.10 替换为 23.05、24.10 或 25.12。
+core=/tmp/openwrt-core
+git clone --depth 1 --filter=blob:none --sparse \
+  --branch openwrt-24.10 https://github.com/openwrt/openwrt.git "$core"
+git -C "$core" sparse-checkout set package
+cp -r "$core/package/." package/
+
 cp -r /path/to/luci-app-speedtest-c/speedtestd package/
 cp -r /path/to/luci-app-speedtest-c/luci package/
 ./scripts/feeds update luci
@@ -63,11 +69,13 @@ make menuconfig
 #   Network -> speedtestd
 #   LuCI -> Applications -> luci-app-speedtest
 
+make package/libs/mbedtls/compile V=s
+make package/system/ca-certificates/compile V=s
 make package/speedtestd/compile V=s
 make package/luci/compile V=s
 ```
 
-`.github/workflows/ci.yml` 的 `openwrt` job 还演示了如何固定 LuCI feed 分支并上传 ipk/apk 产物。
+`libmbedtls` 与 `ca-bundle` 会被 `speedtestd` 的依赖自动选中。`.github/workflows/ci.yml` 的 `openwrt` job 还演示了如何按系列固定 LuCI feed 分支并上传 ipk/apk 产物。
 
 软件包依赖：
 
@@ -86,7 +94,7 @@ CI 在每次 push、PR 与手动触发时运行：
 | `openwrt` | 三个并发 matrix job 分别解析 23.05、24.10、25.12 的最新稳定 x86_64 SDK，构建后端、LuCI 应用与简体中文翻译包，并上传 ipk/apk 产物。 |
 | `summary` | 始终运行，输出每个 OpenWrt 系列解析到的 SDK 版本、成功/失败状态与汇总结果。 |
 
-`openwrt` 依赖 `native` 通过，三个 SDK job 同时运行且互不取消。更新后的矩阵尚未经过 CI 实际执行，因此软件包产物仍待验证。
+`openwrt` 依赖 `native` 通过，三个 SDK job 同时运行且互不取消。更新后的矩阵尚未经过 CI 实际执行；本机 24.10.8 SDK 已成功构建后端、LuCI 应用与翻译包，23.05/25.12 仍待 CI 验证。
 
 更完整的测试覆盖与已知缺口见 [`testing.md`](testing.md)。
 
@@ -170,10 +178,16 @@ The integration suite starts a local mock control plane and node; it needs Pytho
 
 ## 4. OpenWrt SDK Builds
 
-The README covers the OpenWrt source-tree feed build. An SDK build can be run from the SDK root:
+The README covers the OpenWrt source-tree feed build. The SDK does not include the full core package tree, so add the matching-branch `package/` from the SDK root first:
 
 ```sh
-# Ensure the LuCI feed in feeds.conf points to the branch matching the SDK version.
+# Replace openwrt-24.10 with 23.05, 24.10, or 25.12.
+core=/tmp/openwrt-core
+git clone --depth 1 --filter=blob:none --sparse \
+  --branch openwrt-24.10 https://github.com/openwrt/openwrt.git "$core"
+git -C "$core" sparse-checkout set package
+cp -r "$core/package/." package/
+
 cp -r /path/to/luci-app-speedtest-c/speedtestd package/
 cp -r /path/to/luci-app-speedtest-c/luci package/
 ./scripts/feeds update luci
@@ -183,11 +197,13 @@ make menuconfig
 #   Network -> speedtestd
 #   LuCI -> Applications -> luci-app-speedtest
 
+make package/libs/mbedtls/compile V=s
+make package/system/ca-certificates/compile V=s
 make package/speedtestd/compile V=s
 make package/luci/compile V=s
 ```
 
-The `openwrt` job in `.github/workflows/ci.yml` also demonstrates how to pin the LuCI feed branch and upload ipk/apk artifacts.
+`speedtestd` dependencies select `libmbedtls` and `ca-bundle` automatically. The `openwrt` job in `.github/workflows/ci.yml` also demonstrates how to pin the LuCI feed branch per series and upload ipk/apk artifacts.
 
 Package dependencies:
 
@@ -206,7 +222,7 @@ CI runs on every push, pull request, and manual dispatch:
 | `openwrt` | Three concurrent matrix jobs resolve the latest stable x86_64 SDK for 23.05, 24.10, and 25.12, build the backend, LuCI app, and Simplified Chinese translation package, and upload ipk/apk artifacts. |
 | `summary` | Always runs and reports the resolved SDK version, success/failure status, and aggregate result for each OpenWrt series. |
 
-The `openwrt` job depends on `native`. The three SDK jobs run concurrently without cancelling each other. The updated matrix has not yet been exercised by CI, so package artifacts remain unverified.
+The `openwrt` job depends on `native`. The three SDK jobs run concurrently without cancelling each other. The updated matrix has not yet been exercised by CI; the 24.10.8 SDK build passes locally, while 23.05 and 25.12 still await CI verification.
 
 See [`testing.md`](testing.md) for fuller test coverage and known gaps.
 

@@ -102,6 +102,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs: native
+    env:
+      # 23.05 only accepts a "GNU" install --version string; newer runner
+      # coreutils may report uutils. The command itself is compatible.
+      CHECK_install: ${{ matrix.series == '23.05' && '1' || '' }}
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -185,6 +189,22 @@ jobs:
           esac
           test -f sdk/Makefile
 
+      - name: Add core package sources
+        # The SDK omits the core package tree needed by LuCI and mbedTLS.
+        env:
+          SERIES: ${{ matrix.series }}
+        run: |
+          set -euo pipefail
+          core="$RUNNER_TEMP/openwrt-core"
+          rm -rf "$core"
+          git clone --depth 1 --filter=blob:none --sparse \
+            --branch "openwrt-${SERIES}" \
+            https://github.com/openwrt/openwrt.git "$core"
+          git -C "$core" sparse-checkout set package
+          cp -r "$core/package/." sdk/package/
+          test -f sdk/package/libs/mbedtls/Makefile
+          test -f sdk/package/system/ca-certificates/Makefile
+
       - name: Add packages and pin the LuCI feed
         working-directory: sdk
         env:
@@ -211,11 +231,15 @@ jobs:
           set -euo pipefail
           make defconfig
           cat >> .config <<'EOF'
+          CONFIG_PACKAGE_libmbedtls=y
+          CONFIG_PACKAGE_ca-bundle=y
           CONFIG_PACKAGE_speedtestd=m
           CONFIG_PACKAGE_luci-app-speedtest=m
           CONFIG_PACKAGE_luci-i18n-speedtest-zh-cn=m
           EOF
           make defconfig
+          grep -q '^CONFIG_PACKAGE_libmbedtls=m$' .config
+          grep -q '^CONFIG_PACKAGE_ca-bundle=m$' .config
           grep -q '^CONFIG_PACKAGE_speedtestd=m$' .config
           grep -q '^CONFIG_PACKAGE_luci-app-speedtest=m$' .config
           grep -q '^CONFIG_PACKAGE_luci-i18n-speedtest-zh-cn=m$' .config
@@ -225,6 +249,8 @@ jobs:
         working-directory: sdk
         run: |
           set -euo pipefail
+          make -j"$(nproc)" package/libs/mbedtls/compile V=s
+          make -j"$(nproc)" package/system/ca-certificates/compile V=s
           make -j"$(nproc)" package/speedtestd/compile V=s
           make -j"$(nproc)" package/luci/compile V=s
           find bin/packages -type f \

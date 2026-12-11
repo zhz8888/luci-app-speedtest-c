@@ -86,7 +86,7 @@ See [`docs/configuration.md`](docs/configuration.md) for UCI options, CLI flags,
 
 ## Limitations and roadmap
 
-- OpenWrt SDK package builds and release assets are not yet verified.
+- OpenWrt 23.05 and 25.12 SDK builds, plus release assets, are not yet verified; the 24.10.8 SDK build passes locally.
 - No production CAICT accuracy comparison, physical-router validation, or 24-hour soak test yet.
 - Control-plane HTTPS uses mandatory certificate verification, but node session and measurement traffic use plain HTTP.
 - No ICMP probing, speedtest.net / Ookla backend, or built-in node table.

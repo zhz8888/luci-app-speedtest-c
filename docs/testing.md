@@ -125,13 +125,13 @@ python3 tests/integration.py --binary build/speedtestd
 - `openwrt`：三个并发 matrix job 分别解析 23.05、24.10、25.12 的最新稳定 x86_64 SDK，构建 `speedtestd`、`luci-app-speedtest` 与简体中文翻译包，上传 ipk/apk
 - `summary`：始终运行，在 GitHub Step Summary 中返回每个系列的 SDK 版本与测试结果
 
-`native`、`sanitizers` 与 `tls` 已通过。更新后的 OpenWrt SDK 矩阵尚未经过 CI 实际执行，因此软件包产物仍待验证。
+`native`、`sanitizers` 与 `tls` 已通过。更新后的 OpenWrt SDK 矩阵尚未经过 CI 实际执行；24.10.8 SDK 已在本机成功构建，23.05/25.12 仍待 CI 验证。
 
 ## 7. 尚未覆盖
 
 | 项目 | 说明 |
 | --- | --- |
-| OpenWrt SDK 构建 | CI 已配置最新稳定 23.05/24.10/25.12 的三个并发构建；更新后的矩阵尚未执行，本机未实际执行 SDK 构建 |
+| OpenWrt SDK 构建 | CI 已配置最新稳定 23.05/24.10/25.12 的三个并发构建；24.10.8 已在本机成功构建，23.05/25.12 待 CI 验证 |
 | 真机/真实节点 | 未对 CAICT 生产节点跑精度对比（目标 ±5% / ping ±2 ms） |
 | TLS 实际握手 | TLS 构建与 mock 集成测试已通过；未做真实 CA 握手 |
 | ICMP / speedtest.net | 未实现 |
@@ -275,13 +275,13 @@ python3 tests/integration.py --binary build/speedtestd
 - `openwrt`: three concurrent matrix jobs resolve the latest stable x86_64 SDK for 23.05, 24.10, and 25.12, build `speedtestd`, `luci-app-speedtest`, and the Simplified Chinese translation package, and upload ipk/apk artifacts.
 - `summary`: always runs and returns each series' SDK version and test result in the GitHub Step Summary.
 
-`native`, `sanitizers`, and `tls` pass. The updated OpenWrt SDK matrix has not yet been exercised by CI, so package artifacts remain unverified.
+`native`, `sanitizers`, and `tls` pass. The updated OpenWrt SDK matrix has not yet been exercised by CI; the 24.10.8 SDK build passes locally, while 23.05 and 25.12 still await CI verification.
 
 ## 7. Not Yet Covered
 
 | Item | Description |
 | --- | --- |
-| OpenWrt SDK build | CI is configured for three concurrent builds of the latest stable 23.05/24.10/25.12; the updated matrix has not run yet, and no local SDK build has been executed. |
+| OpenWrt SDK build | CI is configured for three concurrent builds of the latest stable 23.05/24.10/25.12; the 24.10.8 build passes locally, while 23.05/25.12 await CI verification. |
 | Physical router / real nodes | No accuracy comparison against production CAICT nodes yet (target ±5% / ping ±2 ms). |
 | Real TLS handshake | TLS builds and mock integration tests pass; no real CA handshake has been performed. |
 | ICMP / speedtest.net | Not implemented. |
