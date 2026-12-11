@@ -103,9 +103,9 @@ jobs:
     timeout-minutes: 60
     needs: native
     env:
-      # 23.05 only accepts a "GNU" install --version string; newer runner
-      # coreutils may report uutils. The command itself is compatible.
-      CHECK_install: ${{ matrix.series == '23.05' && '1' || '' }}
+      # Ubuntu 26.04 reports uutils install; OpenWrt SDK prereqs expect GNU.
+      # The command itself is compatible, so skip only the version-string gate.
+      CHECK_install: "1"
     strategy:
       fail-fast: false
       max-parallel: 3
